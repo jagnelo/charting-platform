@@ -10,3 +10,12 @@ Created from `staging` at `368c95bdd0d983017b2804965803e2ddf9d898cb`.
 - Planning state: draft; the implementation agent must complete scope, acceptance criteria, tests, and local validation profile before creating a goal.
 
 Update this handoff at each coherent boundary.
+
+## Implementation (subagent)
+
+- Daily cron `reconcile_market_universe` now plans units (`plan_reconciliation_units`) and enqueues `reconcile_market_universe_unit` per unit with `_job_id=market-universe-reconcile:<UTC day>:<unit>`; CTA+Nasdaq stay one unit (NMS union needs same cycle). Core D1 coverage runs as its own job. Without Redis it runs units inline, each failure-isolated.
+- `_reconcile_rows_in_batches`: commits every `MARKET_UNIVERSE_RECONCILE_BATCH_SIZE` (500) rows, replays a deadlocked batch up to `MARKET_UNIVERSE_DEADLOCK_RETRIES` (4). Cause: the whole provider ran in one transaction holding instrument row locks for minutes vs. mastering/dedup/ETF-holdings writers that lock in other orders. Name updates skipped when unchanged.
+- `reap_stale_reconciliation_runs` (updated_at older than `MARKET_UNIVERSE_RUN_STALE_AFTER_SECONDS`=14400) at start of each unit; cancel closes row as `cancelled` via fresh session; run row committed before first provider call.
+- `seed_universe` pages total-only responses by offset.
+
+Test evidence: see commit message / orchestrator report.

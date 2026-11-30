@@ -1000,7 +1000,19 @@ async def seed_universe(db: AsyncSession) -> dict:
                 elif total is not None:
                     if page_end_offset >= total:
                         break
-                    raise ValueError("discovery provider omitted pagination before declared total")
+                    if quotes:
+                        # Offset paging is the discovery protocol's own
+                        # contract (``discover_universe_page(type, offset)``):
+                        # a provider that declares a total without a cursor
+                        # (Alpaca) is asked for the next offset, exactly as
+                        # market_universe does. Empty, repeated or
+                        # total-changing pages are still rejected.
+                        offset = page_end_offset
+                        continue_after_page = True
+                    else:
+                        raise ValueError(
+                            "discovery provider omitted pagination before declared total"
+                        )
                 elif complete:
                     break
                 else:

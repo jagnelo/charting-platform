@@ -3,7 +3,7 @@ ARQ worker entrypoint.
 Run with: arq app.tasks.worker.WorkerSettings
 """
 
-from arq import cron
+from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.config import settings
@@ -18,6 +18,8 @@ class WorkerSettings:
         data_tasks.process_refresh_jobs,
         data_tasks.run_market_data_shadow_report,
         data_tasks.reconcile_market_universe,
+        func(data_tasks.reconcile_market_universe_unit, timeout=7200),
+        func(data_tasks.record_core_daily_coverage_job, timeout=3600),
         data_tasks.refresh_provider_account_usage_snapshots,
         instrument_sync_tasks.seed_universe_task,
         instrument_sync_tasks.sync_instruments_task,

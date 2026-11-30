@@ -50,7 +50,11 @@ from app.services.market_refresh_queue import (
     enqueue_refresh_job,
     retry_refresh_job,
 )
-from app.services.market_universe import reconcile_us_universe, record_core_daily_coverage
+from app.services.market_universe import (
+    plan_reconciliation_units,
+    reconcile_us_universe,
+    record_core_daily_coverage,
+)
 from app.services.provider_runtime import (
     ProviderNoDataError,
     ProviderQuotaUnknownError,
@@ -3790,14 +3794,95 @@ async def run_market_data_shadow_report(ctx: dict) -> dict:
         return report
 
 
+UNIVERSE_UNIT_JOB = "reconcile_market_universe_unit"
+UNIVERSE_COVERAGE_JOB = "record_core_daily_coverage_job"
+
+
+def _universe_unit_key(provider_names: list[str]) -> str:
+    return "+".join(sorted(provider_names))
+
+
 async def reconcile_market_universe(ctx: dict) -> dict:
-    """Reconcile complete US discovery feeds, then record core D1 coverage."""
+    """Daily cron entry: fan the reconciliation out one job per provider unit.
+
+    Reconciling every provider in one arq job exceeded its timeout (and a
+    failure in one provider stopped the rest). With a Redis queue available
+    each provider unit is enqueued as its own job (own timeout, own session),
+    deduplicated per UTC day by ``_job_id`` so a repeated cron tick or restart
+    cannot double-run a unit. Without a queue (CLI/tests) the units run
+    sequentially in-process, each isolated from the others' failures.
+    """
 
     async with AsyncSessionLocal() as db:
-        reconciliation = await reconcile_us_universe(db)
+        units = await plan_reconciliation_units(db)
+    day = datetime.now(UTC).date().isoformat()
+    redis = ctx.get("redis")
+    if redis is None:
+        results = []
+        for unit in units:
+            results.append(await _run_universe_unit(unit))
+        coverage = await _run_core_daily_coverage()
+        return {"queued": False, "units": results, "coverage": coverage}
+
+    queued: list[str] = []
+    already_queued: list[str] = []
+    for unit in units:
+        key = _universe_unit_key(unit)
+        job = await redis.enqueue_job(
+            UNIVERSE_UNIT_JOB,
+            unit,
+            _job_id=f"market-universe-reconcile:{day}:{key}",
+            _expires=86_400,
+        )
+        (already_queued if job is None else queued).append(key)
+    coverage_job = await redis.enqueue_job(
+        UNIVERSE_COVERAGE_JOB,
+        _job_id=f"market-universe-coverage:{day}",
+        _expires=86_400,
+    )
+    return {
+        "queued": True,
+        "units_queued": queued,
+        "units_already_queued": already_queued,
+        "coverage_queued": coverage_job is not None,
+    }
+
+
+async def _run_universe_unit(provider_names: list[str]) -> dict:
+    try:
+        async with AsyncSessionLocal() as db:
+            return await reconcile_us_universe(db, provider_names=provider_names)
+    except Exception as exc:  # noqa: BLE001 - one unit must not stop the others.
+        logger.warning(
+            "universe reconciliation unit %s failed: %s",
+            provider_names,
+            bounded_redact_provider_message(exc, max_length=500),
+        )
+        return {
+            "status": "failed",
+            "providers": list(provider_names),
+            "runs": [],
+            "error": bounded_redact_provider_message(exc, max_length=500),
+        }
+
+
+async def reconcile_market_universe_unit(ctx: dict, provider_names: list[str]) -> dict:
+    """Reconcile one provider unit in its own job and session."""
+
+    return await _run_universe_unit(list(provider_names))
+
+
+async def _run_core_daily_coverage() -> dict:
+    async with AsyncSessionLocal() as db:
         coverage = await record_core_daily_coverage(db)
         await db.commit()
-        return {"reconciliation": reconciliation, "coverage": coverage}
+        return coverage
+
+
+async def record_core_daily_coverage_job(ctx: dict) -> dict:
+    """Record core D1 coverage independently of the universe reconciliation."""
+
+    return await _run_core_daily_coverage()
 
 
 async def refresh_provider_account_usage_snapshots(ctx: dict) -> dict:

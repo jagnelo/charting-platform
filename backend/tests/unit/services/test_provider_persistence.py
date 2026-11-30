@@ -974,6 +974,89 @@ async def test_seed_universe_honors_provider_continuation_metadata(db, monkeypat
     )
 
 
+def _total_only_seed_setup(db, monkeypatch, page_for_offset):
+    class _DiscoveryProvider:
+        def supported_discovery_types(self):
+            return ["EQUITY"]
+
+    alpaca = _resolved_provider(
+        db,
+        provider_name="alpaca",
+        capability=ProviderCapability.UNIVERSE_DISCOVERY,
+        provider=_DiscoveryProvider(),
+    )
+    offsets: list[int] = []
+
+    async def _fake_resolve(*args, **kwargs):
+        return [alpaca]
+
+    async def _fake_execute(db_, capability, operation, **kwargs):
+        offset = int(operation.rsplit(":", 1)[1])
+        offsets.append(offset)
+        return ProviderExecutionResult(
+            provider_name="alpaca",
+            data_source=alpaca.data_source,
+            policy=alpaca.policy,
+            health=alpaca.health,
+            result=page_for_offset(offset),
+        )
+
+    monkeypatch.setattr(instrument_sync, "resolve_provider_chain", _fake_resolve)
+    monkeypatch.setattr(instrument_sync, "execute_provider_call", _fake_execute)
+    monkeypatch.setattr(instrument_sync.settings, "INSTRUMENT_DISCOVERY_PAGE_DELAY_SECONDS", 0)
+    return offsets
+
+
+def _alpaca_quote(symbol):
+    return {"symbol": symbol, "longName": f"{symbol} Corp", "currency": "USD", "exchange": "NYSE"}
+
+
+@pytest.mark.asyncio
+async def test_seed_universe_pages_total_only_responses_by_offset(db, monkeypatch):
+    """Alpaca returns only {total, quotes}: continue at offset+len(quotes) until total."""
+
+    universe = ["AAA", "BBB", "CCC", "DDD", "EEE"]
+
+    def page(offset):
+        return {
+            "total": len(universe),
+            "quotes": [_alpaca_quote(s) for s in universe[offset : offset + 2]],
+        }
+
+    offsets = _total_only_seed_setup(db, monkeypatch, page)
+
+    result = await instrument_sync.seed_universe(AsyncSessionAdapter(db))
+
+    assert offsets == [0, 2, 4]
+    assert result["created"] == 5
+
+
+@pytest.mark.asyncio
+async def test_seed_universe_rejects_empty_page_before_declared_total(db, monkeypatch):
+    def page(offset):
+        quotes = [_alpaca_quote("AAA"), _alpaca_quote("BBB")] if offset == 0 else []
+        return {"total": 5, "quotes": quotes}
+
+    _total_only_seed_setup(db, monkeypatch, page)
+
+    with pytest.raises(ValueError, match="empty page"):
+        await instrument_sync.seed_universe(AsyncSessionAdapter(db))
+
+
+@pytest.mark.asyncio
+async def test_seed_universe_rejects_total_changing_during_total_only_paging(db, monkeypatch):
+    def page(offset):
+        return {
+            "total": 4 if offset == 0 else 6,
+            "quotes": [_alpaca_quote(f"S{offset}"), _alpaca_quote(f"T{offset}")],
+        }
+
+    _total_only_seed_setup(db, monkeypatch, page)
+
+    with pytest.raises(ValueError, match="changed its declared total"):
+        await instrument_sync.seed_universe(AsyncSessionAdapter(db))
+
+
 @pytest.mark.asyncio
 async def test_seed_universe_does_not_merge_same_ticker_across_venues(db, monkeypatch):
     """A ticker collision across known venues creates two canonical securities."""

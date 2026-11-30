@@ -150,6 +150,15 @@ class Settings(BaseSettings):
     PROVIDER_ACCOUNT_USAGE_REFRESH_ENABLED: bool = False
     PROVIDER_ACCOUNT_USAGE_REFRESH_PROVIDERS: list[str] = []
     MARKET_UNIVERSE_MISSING_CONFIRMATIONS: int = 3
+    # A 'running' market_universe_reconciliation_run whose row has not been
+    # touched for this long (killed worker / arq timeout) is closed as failed.
+    # Must exceed the per-unit arq timeout so a live run is never reaped.
+    MARKET_UNIVERSE_RUN_STALE_AFTER_SECONDS: int = 14400
+    # Rows applied per transaction while reconciling a provider; short
+    # transactions keep instrument row locks from being held for minutes.
+    MARKET_UNIVERSE_RECONCILE_BATCH_SIZE: int = 500
+    # Bounded retries of one batch after a PostgreSQL deadlock.
+    MARKET_UNIVERSE_DEADLOCK_RETRIES: int = 4
     # Forward market-event ingestion is opt-in. The worker persists a bounded
     # window from every eligible market_events provider; provider routing and
     # quotas remain the final authority for whether a source is called.

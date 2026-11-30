@@ -12,14 +12,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import random
 import re
+from collections.abc import Sequence
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -78,6 +80,65 @@ from app.services.provider_runtime import execute_provider_call, resolve_provide
 
 logger = logging.getLogger(__name__)
 
+_STALE_RECONCILIATION_RUN_ERROR = (
+    "abandoned: no progress recorded within {seconds}s (worker killed or job cancelled)"
+)
+
+
+def _run_close_session():
+    """Fresh session used to close a run row when the job's own session is unusable."""
+    from app.database import AsyncSessionLocal
+
+    return AsyncSessionLocal()
+
+
+async def _close_run_in_fresh_session(run_id: int, status: str, error: str) -> None:
+    """Mark a still-running reconciliation row closed using a brand-new session."""
+    async with _run_close_session() as session:
+        await session.execute(
+            update(MarketUniverseReconciliationRun)
+            .where(
+                MarketUniverseReconciliationRun.id == run_id,
+                MarketUniverseReconciliationRun.status == "running",
+            )
+            .values(status=status, finished_at=_utc(), error=error[:4000])
+        )
+        await session.commit()
+
+
+async def reap_stale_reconciliation_runs(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Close ``running`` reconciliation rows with no recent activity as ``failed``.
+
+    Mirrors ``reap_stale_sync_runs``. Activity is the row's ``updated_at`` (each
+    page commit touches it), not ``observed_at``: a resumed Massive scan keeps
+    its original ``observed_at`` and must not be reaped while it is live.
+    Idempotent; returns the number of rows closed.
+    """
+    seconds = max(int(settings.MARKET_UNIVERSE_RUN_STALE_AFTER_SECONDS), 0)
+    current = now or _utc()
+    result = await db.execute(
+        update(MarketUniverseReconciliationRun)
+        .where(
+            MarketUniverseReconciliationRun.status == "running",
+            MarketUniverseReconciliationRun.finished_at.is_(None),
+            MarketUniverseReconciliationRun.updated_at < current - timedelta(seconds=seconds),
+        )
+        .values(
+            status="failed",
+            finished_at=current,
+            error=_STALE_RECONCILIATION_RUN_ERROR.format(seconds=seconds),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    count = int(result.rowcount or 0)
+    if count:
+        logger.warning(
+            "Reaped %d stale universe reconciliation run(s) older than %ds", count, seconds
+        )
+    return count
+
+
 _MISSING_CONFIRMATIONS = 3
 # Discovery quote types whose BASE-QUOTE symbol is the instrument identity.
 _SELF_IDENTIFYING_QUOTE_TYPES = frozenset({"CRYPTOCURRENCY", "CURRENCY"})
@@ -88,6 +149,8 @@ _REQUIRED_NMS_SCOPES = (
     (_NASDAQ_TAPE_C_PROVIDER, "EQUITY"),
     ("nasdaq", "ETF"),
 )
+# Providers whose scopes are unioned for US NMS absence in one invocation.
+_NMS_UNION_PROVIDERS = frozenset({"cta_plan", "nasdaq"})
 _NASDAQ_TRADER_VENUES = frozenset(
     {"XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG", "TXSE", "XBOS", "XCHI"}
 )
@@ -946,6 +1009,84 @@ async def _deactivate_if_unlisted(db: AsyncSession, instrument_id: int) -> bool:
     return True
 
 
+def _is_deadlock_error(exc: BaseException) -> bool:
+    """True when ``exc`` (or anything it wraps) is a PostgreSQL deadlock."""
+
+    seen: set[int] = set()
+    pending: list[BaseException | None] = [exc]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if (
+            type(current).__name__ in {"DeadlockDetectedError", "DeadlockDetected"}
+            or getattr(current, "sqlstate", None) == "40P01"
+            or getattr(current, "pgcode", None) == "40P01"
+        ):
+            return True
+        pending.extend([getattr(current, "orig", None), current.__cause__, current.__context__])
+    return False
+
+
+async def _reconcile_rows_in_batches(
+    db: AsyncSession,
+    *,
+    run: MarketUniverseReconciliationRun,
+    rows: list[dict[str, Any]],
+    batch_size: int | None = None,
+    max_deadlock_retries: int | None = None,
+    sleep=asyncio.sleep,
+    **kwargs: Any,
+) -> set[tuple[str, str | None, str]]:
+    """Apply ``rows`` in short committed batches, retrying deadlocked batches.
+
+    The reconciliation used to apply a whole provider (tens of thousands of
+    rows) in one transaction, so every instrument row it touched stayed locked
+    for minutes. Other writers of ``instrument`` (metadata mastering, duplicate
+    merge, ETF holdings) take row locks in a different order and were
+    deadlocked against it. Short transactions bound the lock window and a
+    deadlocked batch is rolled back and replayed (rows are idempotent), up to a
+    bounded number of times. Row-level work is replayed from a clean rollback,
+    so the run counters are reloaded from the last committed state.
+    """
+
+    size = max(1, int(batch_size or settings.MARKET_UNIVERSE_RECONCILE_BATCH_SIZE))
+    retries = max(
+        0,
+        int(
+            settings.MARKET_UNIVERSE_DEADLOCK_RETRIES
+            if max_deadlock_retries is None
+            else max_deadlock_retries
+        ),
+    )
+    active_keys: set[tuple[str, str | None, str]] = set()
+    for start in range(0, len(rows), size):
+        chunk = rows[start : start + size]
+        attempt = 0
+        while True:
+            try:
+                active_keys |= await _reconcile_rows(db, run=run, rows=chunk, **kwargs)
+                if len(rows) > size:
+                    await db.commit()
+                break
+            except Exception as exc:
+                if not _is_deadlock_error(exc) or attempt >= retries:
+                    raise
+                attempt += 1
+                logger.warning(
+                    "universe reconciliation batch %d-%d deadlocked; retry %d/%d",
+                    start,
+                    start + len(chunk),
+                    attempt,
+                    retries,
+                )
+                await db.rollback()
+                await db.refresh(run)
+                await sleep(min(0.25 * 2**attempt, 5.0) * (0.5 + random.random()))
+    return active_keys
+
+
 async def _reconcile_rows(
     db: AsyncSession,
     *,
@@ -1226,8 +1367,11 @@ async def _reconcile_rows(
             run.new_count += 1
         else:
             run.updated_count += 1
-            if quote.get("longName") or quote.get("name"):
-                instrument.name = str(quote.get("longName") or quote.get("name"))
+            new_name = str(quote.get("longName") or quote.get("name") or "")
+            # Skip no-op writes: an UPDATE takes a row lock (and bumps
+            # updated_at) even when the value is unchanged.
+            if new_name and instrument.name != new_name:
+                instrument.name = new_name
             if instrument.is_active or authoritative_lifecycle:
                 instrument.is_active = True
             if (
@@ -1778,14 +1922,52 @@ async def _reactivate_complete_nms_rows(
             binding.retired_at = None
 
 
+async def plan_reconciliation_units(db: AsyncSession) -> list[list[str]]:
+    """Group the reconcilable providers into independently schedulable units.
+
+    One unit per provider, except providers whose lifecycle evidence is joined
+    inside a single invocation: the US NMS absence union needs CTA and Nasdaq
+    Trader scopes from the same cycle, so those providers stay together. Each
+    unit becomes its own arq job so a slow or failing provider can neither
+    exhaust a shared job timeout nor stop the others.
+    """
+
+    chain = await resolve_provider_chain(
+        db,
+        ProviderCapability.UNIVERSE_DISCOVERY,
+        operation="reconcile_universe_page",
+    )
+    units: list[list[str]] = []
+    nms_unit: list[str] | None = None
+    for item in chain:
+        name = item.provider_name
+        if name in _NMS_UNION_PROVIDERS:
+            if nms_unit is None:
+                nms_unit = []
+                units.append(nms_unit)
+            if name not in nms_unit:
+                nms_unit.append(name)
+        elif not any(name in unit for unit in units):
+            units.append([name])
+    return units
+
+
 async def reconcile_us_universe(
     db: AsyncSession,
     *,
     provider_name: str | None = None,
+    provider_names: Sequence[str] | None = None,
     quote_types: list[str] | None = None,
     missing_confirmations: int | None = None,
+    reap_stale: bool = True,
 ) -> dict[str, Any]:
     """Reconcile one or more complete US discovery feeds conservatively."""
+    if reap_stale:
+        try:
+            await reap_stale_reconciliation_runs(db)
+        except Exception:
+            await db.rollback()
+            logger.warning("Stale universe reconciliation run reap failed", exc_info=True)
     confirmations = max(
         1,
         int(
@@ -1806,6 +1988,9 @@ async def reconcile_us_universe(
     )
     if provider_name:
         chain = [item for item in chain if item.provider_name == provider_name]
+    if provider_names is not None:
+        wanted = set(provider_names)
+        chain = [item for item in chain if item.provider_name in wanted]
     if not chain:
         return {"status": "no_provider", "providers": [], "runs": []}
     results: list[dict[str, Any]] = []
@@ -1851,6 +2036,10 @@ async def reconcile_us_universe(
                 )
                 db.add(run)
                 await db.flush()
+                # Make the run row durable before any provider traffic so a
+                # cancellation/kill is visible (and closable) rather than
+                # silently rolled back with no trace.
+                await db.commit()
             run_id = run.id
             run_data_source_id = run.data_source_id
             run_quote_type = run.quote_type
@@ -2275,7 +2464,7 @@ async def reconcile_us_universe(
                     if source_file_evidence_complete
                     else None
                 )
-                active_keys = await _reconcile_rows(
+                active_keys = await _reconcile_rows_in_batches(
                     db,
                     run=run,
                     provider_name=resolved.provider_name,
@@ -2363,6 +2552,26 @@ async def reconcile_us_universe(
                         quote_type,
                         redact_provider_message(exc)[:1000],
                     )
+            except BaseException as exc:
+                # arq cancels a timed-out job with CancelledError (a
+                # BaseException), and shutdown can raise KeyboardInterrupt:
+                # close the row on a fresh session so it is not left
+                # 'running' forever, then let the cancellation propagate.
+                try:
+                    await asyncio.shield(
+                        _close_run_in_fresh_session(
+                            run_id,
+                            "cancelled",
+                            f"cancelled: {type(exc).__name__} (job timeout or worker shutdown)",
+                        )
+                    )
+                except BaseException:
+                    logger.error(
+                        "Could not close universe reconciliation run %s on cancel",
+                        run_id,
+                        exc_info=True,
+                    )
+                raise
             run.finished_at = _utc()
             await db.commit()
             nms_scope_key = _nms_scope_key(resolved.provider_name, quote_type, source_files)
