@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet)"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,25 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet)"
-scope: []
-owned_paths: []
+scope:
+  - backend/app/services/etf_holdings_refresh.py
+  - backend/tests/integration/test_etf_holdings_refresh_greenlet_postgres.py
+owned_paths:
+  - backend/app/services/etf_holdings_refresh.py
+  - backend/tests/integration/test_etf_holdings_refresh_greenlet_postgres.py
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: reconcile_all_etf_holdings_classifications no longer reads snapshot.rows after reconcile_snapshot_constituents' db.refresh(snapshot); it reloads the snapshot with explicit selectinload and populate_existing.
+  - id: AC2
+    text: refresh_all_known_etf_holdings, reconcile_all_etf_holdings_classifications and run_etf_holdings_capability_canaries iterate primary keys and reload each profile (with instrument) before reading it, so one failing ETF cannot expire the next.
+  - id: AC3
+    text: PostgreSQL integration tests with a real asyncpg session fail before the fix with MissingGreenlet and pass after it.
+  - id: AC4
+    text: No global expire_on_commit change.
+branch_tests:
+  - backend/tests/integration/test_etf_holdings_refresh_greenlet_postgres.py
+branch_tests_reason: real async PostgreSQL session is required to observe MissingGreenlet; sync-backed unit fakes cannot
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

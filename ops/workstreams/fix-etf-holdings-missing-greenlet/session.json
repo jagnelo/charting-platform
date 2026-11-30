@@ -1,20 +1,65 @@
 {
-  "schema": 2,
+  "acceptance_criteria": [],
+  "active_session_id": "6465950c-9aec-4d1b-a5f9-9ad440b8b9e8",
   "branch": "fix/etf-holdings-missing-greenlet",
-  "parent_branch": "staging",
-  "implementation_sha": "368c95bdd0d983017b2804965803e2ddf9d898cb",
-  "remote_sha": null,
-  "active_session_id": null,
-  "previous_session_ids": [],
-  "goal_state": "not_started",
+  "dirty_paths": [],
+  "docker": {
+    "accounting_complete": true,
+    "available": true,
+    "build_cache_bytes": null,
+    "container_count": 0,
+    "containers": [],
+    "known_bytes": 0,
+    "over_budget": false,
+    "projects": [
+      "charting-dev-fix-etf-holdings-missing-greenlet-53edd410",
+      "charting-stack-fix-etf-holdings-missing-greenlet-53edd410"
+    ],
+    "testcontainer_sessions": [],
+    "threshold_bytes": 5000000000,
+    "unattributed_shared_layers_excluded": true,
+    "unique_image_bytes": 0,
+    "unknown_components": [],
+    "volume_bytes": 0,
+    "volume_count": 0,
+    "worktree_id": "fix-etf-holdings-missing-greenlet-53edd410a0"
+  },
   "goal_budget_policy": "unbounded_unless_human_authorized",
+  "goal_objective": "Advance fix/etf-holdings-missing-greenlet: Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet). Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree.",
+  "goal_request": {
+    "objective": "Advance fix/etf-holdings-missing-greenlet: Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet). Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree."
+  },
+  "goal_request_state": "planning_required",
+  "goal_state": "planning_required",
+  "head": "0db523d51ee2ce9902ba95ae324f3393ed50e9d6",
+  "implementation_sha": "368c95bdd0d983017b2804965803e2ddf9d898cb",
+  "local_validation_profile": "pending_agent_assessment",
+  "next_action": "run make agent-session-start",
+  "parent_branch": "staging",
+  "plan_hash": "a1052cc80a03ed412917bf1a295fe1640a10d7810465d6f982a122f56f236d12",
+  "planning_required": true,
   "planning_state": "draft",
+  "previous_session_ids": [],
   "progress": {
     "completed": [],
-    "total": 0,
+    "current_blocker": "none",
     "current_phase": "plan",
-    "current_blocker": "none"
+    "total": 0
   },
-  "next_action": "run make agent-session-start",
-  "retained_docker_resources": []
+  "remote": "0db523d51ee2ce9902ba95ae324f3393ed50e9d6",
+  "remote_sha": "0db523d51ee2ce9902ba95ae324f3393ed50e9d6",
+  "remote_synchronized": true,
+  "retained_docker_resources": [],
+  "schema": 2,
+  "session_id": "6465950c-9aec-4d1b-a5f9-9ad440b8b9e8",
+  "validation_tier": "full_integration",
+  "workstream": "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet/ops/workstreams/fix-etf-holdings-missing-greenlet",
+  "workstream_files": [
+    "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet/ops/workstreams/fix-etf-holdings-missing-greenlet/plan.yaml",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet/ops/workstreams/fix-etf-holdings-missing-greenlet/handoff.md",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet/ops/workstreams/fix-etf-holdings-missing-greenlet/validation.jsonl",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet/ops/workstreams/fix-etf-holdings-missing-greenlet/session.json"
+  ],
+  "worktree": "/home/m920q/charting-platform/.ai/worktrees/fix-etf-holdings-missing-greenlet",
+  "worktree_id": "fix-etf-holdings-missing-greenlet-53edd410a0"
 }
