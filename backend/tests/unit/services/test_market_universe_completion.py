@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -202,24 +203,105 @@ class _Session:
         return False
 
 
+PLAN = [["alpaca"], ["cta_plan", "nasdaq"], ["edgar"]]
+
+
 @pytest.mark.asyncio
-async def test_cron_fans_out_one_deduplicated_job_per_unit(monkeypatch):
+async def test_cron_enqueues_only_the_first_unit_with_day_scoped_id(monkeypatch):
     async def fake_plan(_db):
-        return [["alpaca"], ["cta_plan", "nasdaq"], ["edgar"]]
+        return PLAN
 
     monkeypatch.setattr(data_tasks, "AsyncSessionLocal", lambda: _Session())
     monkeypatch.setattr(data_tasks, "plan_reconciliation_units", fake_plan)
     day = datetime.now(UTC).date().isoformat()
-    redis = _FakeRedis(duplicates={f"market-universe-reconcile:{day}:edgar"})
+    redis = _FakeRedis()
 
     result = await data_tasks.reconcile_market_universe({"redis": redis})
 
     unit_jobs = [j for j in redis.jobs if j[0] == data_tasks.UNIVERSE_UNIT_JOB]
-    assert [j[1] for j in unit_jobs] == [(["alpaca"],), (["cta_plan", "nasdaq"],), (["edgar"],)]
-    assert unit_jobs[1][2] == f"market-universe-reconcile:{day}:cta_plan+nasdaq"
-    assert result["units_queued"] == ["alpaca", "cta_plan+nasdaq"]
-    assert result["units_already_queued"] == ["edgar"]
+    assert len(unit_jobs) == 1
+    assert unit_jobs[0][1] == (PLAN, 0, day)
+    assert unit_jobs[0][2] == f"market-universe-reconcile:{day}:0:alpaca"
+    assert result["first_unit_queued"] is True
     assert any(j[0] == data_tasks.UNIVERSE_COVERAGE_JOB for j in redis.jobs)
+
+
+@pytest.mark.asyncio
+async def test_repeat_cron_tick_is_deduplicated_by_job_id(monkeypatch):
+    async def fake_plan(_db):
+        return PLAN
+
+    monkeypatch.setattr(data_tasks, "AsyncSessionLocal", lambda: _Session())
+    monkeypatch.setattr(data_tasks, "plan_reconciliation_units", fake_plan)
+    day = datetime.now(UTC).date().isoformat()
+    redis = _FakeRedis(duplicates={f"market-universe-reconcile:{day}:0:alpaca"})
+
+    result = await data_tasks.reconcile_market_universe({"redis": redis})
+
+    assert result["first_unit_queued"] is False
+
+
+async def _run_unit(monkeypatch, index, outcome):
+    async def fake_run(unit):
+        if outcome == "raise":
+            raise RuntimeError("boom")
+        if outcome == "cancel":
+            raise asyncio.CancelledError()
+        return {"status": "complete", "providers": unit}
+
+    monkeypatch.setattr(data_tasks, "_run_universe_unit", fake_run)
+    redis = _FakeRedis()
+    ctx = {"redis": redis}
+    call = data_tasks.reconcile_market_universe_unit(ctx, PLAN, index, "2026-11-30")
+    return redis, call
+
+
+@pytest.mark.asyncio
+async def test_unit_enqueues_next_unit_on_success(monkeypatch):
+    redis, call = await _run_unit(monkeypatch, 0, "ok")
+    assert (await call)["status"] == "complete"
+    assert [(j[1], j[2]) for j in redis.jobs] == [
+        ((PLAN, 1, "2026-11-30"), "market-universe-reconcile:2026-11-30:1:cta_plan+nasdaq")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unit_enqueues_next_unit_when_it_raises_and_still_raises(monkeypatch):
+    redis, call = await _run_unit(monkeypatch, 1, "raise")
+    with pytest.raises(RuntimeError):
+        await call
+    assert [j[2] for j in redis.jobs] == ["market-universe-reconcile:2026-11-30:2:edgar"]
+
+
+@pytest.mark.asyncio
+async def test_unit_enqueues_next_unit_when_cancelled_and_propagates_cancel(monkeypatch):
+    redis, call = await _run_unit(monkeypatch, 0, "cancel")
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert len(redis.jobs) == 1 and redis.jobs[0][1][1] == 1
+
+
+@pytest.mark.asyncio
+async def test_last_unit_enqueues_nothing(monkeypatch):
+    redis, call = await _run_unit(monkeypatch, 2, "ok")
+    await call
+    assert redis.jobs == []
+
+
+@pytest.mark.asyncio
+async def test_failed_enqueue_does_not_mask_the_unit_result(monkeypatch):
+    async def fake_run(unit):
+        return {"status": "complete"}
+
+    class _BrokenRedis:
+        async def enqueue_job(self, *a, **k):
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(data_tasks, "_run_universe_unit", fake_run)
+    result = await data_tasks.reconcile_market_universe_unit(
+        {"redis": _BrokenRedis()}, PLAN, 0, "2026-11-30"
+    )
+    assert result == {"status": "complete"}
 
 
 @pytest.mark.asyncio

@@ -33,7 +33,7 @@ owned_paths:
 dependencies: []
 acceptance_criteria:
   - id: AC1
-    text: "Daily cron enqueues one deduplicated (per UTC day) job per provider unit, each with its own 7200s timeout; one unit failing cannot stop others"
+    text: "Daily cron enqueues the first provider unit; each unit job chains to the next (one in flight, day+index job ids), each with its own 7200s timeout; one unit failing cannot stop others"
   - id: AC2
     text: "Reconciliation applies rows in bounded committed batches and replays a batch on DeadlockDetectedError a bounded number of times; verified with a real PostgreSQL deadlock"
   - id: AC3
