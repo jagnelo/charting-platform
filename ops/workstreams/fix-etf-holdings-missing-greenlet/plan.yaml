@@ -49,7 +49,8 @@ acceptance_criteria:
   - id: AC4
     text: No global expire_on_commit change.
 branch_tests:
-  - backend/tests/integration/test_etf_holdings_refresh_greenlet_postgres.py
+  - "cd backend && uv run pytest --override-ini addopts= -q tests/unit -k etf"
+  - "cd backend && uv run pytest --override-ini addopts= -q tests/integration/test_etf_holdings_refresh_greenlet_postgres.py"
 branch_tests_reason: real async PostgreSQL session is required to observe MissingGreenlet; sync-backed unit fakes cannot
 live_test_impact: none
 migration_impact: none
