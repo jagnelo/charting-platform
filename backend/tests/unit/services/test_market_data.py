@@ -225,7 +225,9 @@ async def test_observation_insert_mapping_preserves_series_adjustment_and_payloa
         def __init__(self):
             self.parameters = None
 
-        async def execute(self, _statement, parameters):
+        async def execute(self, _statement, parameters=None):
+            if parameters is None:  # latest-observation pre-fetch: nothing stored yet
+                return SimpleNamespace(all=lambda: [])
             self.parameters = parameters
 
     db = _Db()
@@ -268,7 +270,9 @@ async def test_bar_observation_insert_is_append_only_for_same_observation_timest
         def __init__(self):
             self.statement = None
 
-        async def execute(self, statement, _parameters):
+        async def execute(self, statement, _parameters=None):
+            if _parameters is None:  # latest-observation pre-fetch: nothing stored yet
+                return SimpleNamespace(all=lambda: [])
             self.statement = statement
 
     db = _Db()

@@ -136,16 +136,25 @@ def reconcile_ohlcv_storage(
     # timeframes and both raw and adjusted views for one instrument.  Keep the
     # complete storage identity here so one observation cannot satisfy a
     # different timeframe or adjustment mode by accident.
-    observation_by_key = {
-        (
+    # Several observations can exist per key (revisions, plus legacy
+    # re-observations of identical values); compare against the most recent so
+    # the verdict does not depend on result ordering or on how many redundant
+    # rows retention has already pruned.
+    observation_by_key: dict[tuple, MarketBarObservation] = {}
+    for observation in observations:
+        obs_key = (
             observation.instrument_id,
             observation.data_source_id,
             observation.timeframe,
             _as_utc(observation.ts),
             observation.is_adjusted,
-        ): observation
-        for observation in observations
-    }
+        )
+        current = observation_by_key.get(obs_key)
+        if current is None or (_as_utc(observation.observed_at), observation.id or 0) >= (
+            _as_utc(current.observed_at),
+            current.id or 0,
+        ):
+            observation_by_key[obs_key] = observation
     provider_keys = {
         (
             bar.instrument_id,

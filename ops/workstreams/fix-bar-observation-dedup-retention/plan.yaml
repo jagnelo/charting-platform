@@ -5,30 +5,53 @@ parent_branch: staging
 parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: backend_unit_and_postgres_integration
+local_validation_reason: backend-only storage change with a PostgreSQL-specific prune path
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
-scope: []
-owned_paths: []
+scope:
+  - "Skip inserting market_bar_observation rows identical to the latest stored observation of the same bar key"
+  - "Bounded resumable retention task pruning redundant historical observations"
+  - "Audit of market_bar_observation readers"
+owned_paths:
+  - backend/app/services/market_data.py
+  - backend/app/services/market_bar_observation_retention.py
+  - backend/app/services/ohlcv_coverage.py
+  - backend/app/tasks/instrument_dedup_tasks.py
+  - backend/app/workers/arq_worker.py
+  - backend/app/config.py
+  - backend/tests
+  - ops/workstreams/fix-bar-observation-dedup-retention
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: "A re-observation whose open/high/low/close/volume/vwap/adjustment_basis/adjustment_version equal the latest stored observation for the same key is not inserted; a changed value is inserted."
+  - id: AC2
+    text: "A bounded, batched, resumable prune task deletes observations identical to their immediate predecessor, older than MIN_AGE_DAYS and not the latest of their key, keeping the first of each identical run, every revision and the latest; young rows are untouched."
+  - id: AC3
+    text: "No reader of market_bar_observation depends on repeated identical observations; the storage reconciliation compares against the latest observation deterministically."
+  - id: AC4
+    text: "No migration or new index is required."
+  - id: AC5
+    text: "Unit tests and a PostgreSQL integration test cover write dedup, revision recording, prune keep/delete rules, batch/time budget and resumption."
+branch_tests:
+  - "cd backend && uv run pytest --override-ini addopts= tests/unit/services/test_market_bar_observation_dedup.py tests/unit/services/test_market_data.py tests/unit/workers/test_arq_worker.py"
+  - "cd backend && uv run pytest --override-ini addopts= tests/integration/test_bar_observation_dedup_retention_postgres.py"
+branch_tests_reason: unit and real-PostgreSQL integration coverage of changed write and prune paths
 live_test_impact: none
-migration_impact: none
+migration_impact: none (relies on existing uq_market_bar_observation index)
 deployment_impact: none
 status: authorized
 remaining_gaps: []
 progress:
   completed: []
   total: 0
-  current_phase: plan
+  current_phase: implementation_complete_pending_review
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: orchestrator review, integration validation and staging rollout

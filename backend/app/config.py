@@ -3400,6 +3400,14 @@ class Settings(BaseSettings):
     MARKET_REFRESH_TRACKING_RETENTION_DAYS: int = 3
     MARKET_REFRESH_TRACKING_RETENTION_BATCH_SIZE: int = 5000
     MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS: int = 240
+    # Retention of redundant market_bar_observation rows: a row identical (OHLCV,
+    # vwap, adjustment basis/version) to the immediately preceding observation
+    # of the same bar key, older than MIN_AGE_DAYS and not the latest for its
+    # key. The first row of each identical run and every revision are kept.
+    MARKET_BAR_OBSERVATION_RETENTION_ENABLED: bool = True
+    MARKET_BAR_OBSERVATION_RETENTION_MIN_AGE_DAYS: int = 7
+    MARKET_BAR_OBSERVATION_RETENTION_BATCH_SIZE: int = 5000
+    MARKET_BAR_OBSERVATION_RETENTION_MAX_SECONDS: int = 240
     # A held identity child waits for its provider reset only when that reset
     # is near; longer holds complete as a recoverable terminal outcome.
     INSTRUMENT_IDENTITY_HELD_DEFER_MAX_SECONDS: int = 3600

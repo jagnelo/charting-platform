@@ -1323,3 +1323,17 @@ def test_tracking_retention_cron_is_registered_by_default():
     assert len(jobs) == 1
     assert jobs[0].minute == {11, 41}
     assert arq_worker.scheduled_refresh_tracking_retention in arq_worker.WorkerSettings.functions
+
+
+def test_bar_observation_retention_cron_is_registered_by_default():
+    from app.workers import arq_worker
+
+    jobs = [
+        job
+        for job in arq_worker.WorkerSettings.cron_jobs
+        if job.coroutine is arq_worker.scheduled_bar_observation_retention
+    ]
+
+    assert len(jobs) == 1
+    assert jobs[0].minute == {26, 56}
+    assert arq_worker.scheduled_bar_observation_retention in arq_worker.WorkerSettings.functions
