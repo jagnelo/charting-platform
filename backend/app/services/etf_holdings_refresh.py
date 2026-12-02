@@ -988,19 +988,67 @@ async def _bootstrap_from_sec_filings(
     return None
 
 
+async def _reload_profile(db: AsyncSession, profile_id: int) -> ETFProfile | None:
+    """Return a fully loaded ``ETFProfile`` (with its instrument) from the database.
+
+    The async session cannot lazy-load: touching an expired attribute or an
+    unloaded relationship outside the greenlet raises ``MissingGreenlet``.
+    Per-profile work (savepoint rollbacks, ``db.refresh`` calls, commits made
+    by an adapter) expires objects that were loaded earlier in a batch loop, so
+    long-running loops hold only primary keys and reload each object right
+    before reading it. Pending changes are flushed first so that
+    ``populate_existing`` cannot discard them.
+    """
+
+    await db.flush()
+    return (
+        await db.execute(
+            select(ETFProfile)
+            .options(selectinload(ETFProfile.instrument))
+            .where(ETFProfile.id == profile_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
+async def _ensure_profile_loaded(db: AsyncSession, profile: ETFProfile) -> ETFProfile:
+    """Reload ``profile`` only when an earlier failure expired or unloaded it.
+
+    Plain (non-ORM) stand-ins and healthy persistent objects are returned
+    untouched, so the happy path costs no extra query.
+    """
+
+    state = inspect(profile, raiseerr=False)
+    if state is None or state.detached or state.transient or state.pending:
+        return profile
+    if (
+        state.expired_attributes
+        or "instrument" in state.unloaded
+        or "adapter_key" in state.unloaded
+    ):
+        reloaded = await _reload_profile(db, state.identity[0])
+        return reloaded or profile
+    return profile
+
+
 async def refresh_all_known_etf_holdings(db: AsyncSession) -> dict:
     """Refresh ETF holdings for profiles whose free-source route is configured."""
 
-    profiles = (
-        (await db.execute(select(ETFProfile).options(selectinload(ETFProfile.instrument))))
-        .scalars()
-        .all()
+    # Hold primary keys only. Each profile is reloaded right before use because
+    # a previous profile's failure/savepoint rollback expires every object that
+    # was loaded up front (MissingGreenlet on the next attribute read).
+    profile_ids = list(
+        (await db.execute(select(ETFProfile.id).order_by(ETFProfile.id))).scalars().all()
     )
     unresolved = 0
     skipped = 0
     refreshed = 0
     failed = 0
-    for profile in profiles:
+    for profile_id in profile_ids:
+        profile = await _reload_profile(db, profile_id)
+        if profile is None:
+            # Removed (for example by an instrument merge) since the id scan.
+            continue
         # Profiles can predate a curated issuer route and retain an obsolete
         # adapter key (for example SMH was once inferred as ARK). Reconcile
         # canonical symbol-addressable route metadata before deciding whether
@@ -1016,16 +1064,19 @@ async def refresh_all_known_etf_holdings(db: AsyncSession) -> dict:
             refreshed_snapshot = await _refresh_adapter_route(db, profile)
         except ETFHoldingsRouteNotReadyError as exc:
             skipped += 1
+            profile = await _reload_profile(db, profile_id) or profile
             await _record_skip(db, profile, "needs_issuer_route", str(exc))
         except Exception as exc:  # noqa: BLE001 - persisted adapter health should capture any failure.
             failed += 1
+            profile = await _reload_profile(db, profile_id) or profile
             await _record_failure(db, profile, exc)
         else:
             refreshed += 1
+            profile = await _reload_profile(db, profile_id) or profile
             await _record_success(db, profile, snapshot=refreshed_snapshot)
     await db.flush()
     return {
-        "profiles": len(profiles),
+        "profiles": len(profile_ids),
         "refreshed": refreshed,
         "unresolved": unresolved,
         "skipped": skipped,
@@ -1159,6 +1210,8 @@ async def run_etf_holdings_capability_canaries(
         .scalars()
         .all()
     )
+    # A failed route expires loaded objects, so each profile is re-checked
+    # right before it is read (see ``_ensure_profile_loaded``).
     by_symbol = {
         str(profile.instrument.symbol).strip().upper(): profile
         for profile in profiles
@@ -1177,6 +1230,8 @@ async def run_etf_holdings_capability_canaries(
 
     for symbol in requested:
         profile = by_symbol.get(symbol)
+        if profile is not None:
+            profile = await _ensure_profile_loaded(db, profile)
         if profile is None:
             summary["missing_profiles"] += 1
             reports.append({"symbol": symbol, "status": "missing_profile"})
@@ -1249,6 +1304,7 @@ async def run_etf_holdings_capability_canaries(
             )
         except ETFHoldingsRouteNotReadyError as exc:
             summary["skipped"] += 1
+            profile = await _ensure_profile_loaded(db, profile)
             await _record_skip(db, profile, "needs_issuer_route", str(exc))
             status = "needs_issuer_route"
             failure_class = "route_not_ready"
@@ -1256,6 +1312,7 @@ async def run_etf_holdings_capability_canaries(
             failure_text = str(exc)
         except Exception as exc:  # noqa: BLE001 - canary records provider-specific failure.
             summary["failed"] += 1
+            profile = await _ensure_profile_loaded(db, profile)
             await _record_failure(db, profile, exc)
             status = "failure"
             failure_class = _canary_failure_class(exc)
@@ -1263,6 +1320,7 @@ async def run_etf_holdings_capability_canaries(
             failure_text = str(exc)
         else:
             summary["checked"] += 1
+            profile = await _ensure_profile_loaded(db, profile)
             await _record_success(db, profile, snapshot=snapshot)
             status = "success"
             failure_class = None
@@ -1389,6 +1447,60 @@ async def run_etf_holdings_capability_canaries(
     return {**summary, "reports": reports}
 
 
+def _snapshot_classification_counts(snapshot: ETFHoldingsSnapshot) -> tuple[int, int]:
+    """Return ``(classified, missing)`` constituent counts for a loaded snapshot.
+
+    Requires ``rows -> constituent_instrument -> equity_detail`` to be loaded.
+    """
+
+    classified = missing = 0
+    for row in snapshot.rows:
+        instrument = row.constituent_instrument
+        if instrument is None:
+            continue
+        detail = instrument.equity_detail
+        if detail is not None and (detail.industry or detail.sector):
+            classified += 1
+        else:
+            missing += 1
+    return classified, missing
+
+
+async def _load_latest_classification_snapshot(
+    db: AsyncSession, profile_id: int
+) -> ETFHoldingsSnapshot | None:
+    """Load the profile's latest real snapshot with every relationship the
+    classification pass reads, bypassing any stale identity-map state.
+
+    ``reconcile_snapshot_constituents`` ends with ``db.refresh(snapshot)``,
+    which expires ``snapshot.rows``; reading it afterwards on an async session
+    raised ``MissingGreenlet`` in production.
+    """
+
+    return (
+        await db.execute(
+            select(ETFHoldingsSnapshot)
+            .options(
+                selectinload(ETFHoldingsSnapshot.rows)
+                .selectinload(ETFHolding.constituent_instrument)
+                .selectinload(Instrument.equity_detail)
+            )
+            .where(
+                ETFHoldingsSnapshot.etf_profile_id == profile_id,
+                ETFHoldingsSnapshot.provenance != "controlled_fixture",
+                ETFHoldingsSnapshot.source_provider != "e2e_reference",
+            )
+            .order_by(
+                ETFHoldingsSnapshot.composition_date.desc(),
+                ETFHoldingsSnapshot.known_at.desc().nullslast(),
+                ETFHoldingsSnapshot.id.desc(),
+            )
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
 async def reconcile_all_etf_holdings_classifications(
     db: AsyncSession,
     *,
@@ -1397,72 +1509,27 @@ async def reconcile_all_etf_holdings_classifications(
 ) -> dict:
     """Resume missing free-source constituent classifications in bounded batches."""
 
-    profiles = (
-        (
-            await db.execute(
-                select(ETFProfile)
-                .options(selectinload(ETFProfile.instrument))
-                .order_by(ETFProfile.id)
-            )
-        )
-        .scalars()
-        .all()
+    # Primary keys only; each profile/snapshot is (re)loaded right before it is
+    # read because per-profile reconciliation and failure handling expire
+    # objects loaded earlier (MissingGreenlet on lazy reload).
+    profile_ids = list(
+        (await db.execute(select(ETFProfile.id).order_by(ETFProfile.id))).scalars().all()
     )
     processed = enriched = remaining = failed = 0
     candidate_profiles = 0
-    for profile in profiles:
-        if profile.instrument is None:
+    for profile_id in profile_ids:
+        profile = await _reload_profile(db, profile_id)
+        if profile is None or profile.instrument is None:
             continue
-        snapshot = (
-            await db.execute(
-                select(ETFHoldingsSnapshot)
-                .options(
-                    selectinload(ETFHoldingsSnapshot.rows)
-                    .selectinload(ETFHolding.constituent_instrument)
-                    .selectinload(Instrument.equity_detail)
-                )
-                .where(
-                    ETFHoldingsSnapshot.etf_profile_id == profile.id,
-                    ETFHoldingsSnapshot.provenance != "controlled_fixture",
-                    ETFHoldingsSnapshot.source_provider != "e2e_reference",
-                )
-                .order_by(
-                    ETFHoldingsSnapshot.composition_date.desc(),
-                    ETFHoldingsSnapshot.known_at.desc().nullslast(),
-                    ETFHoldingsSnapshot.id.desc(),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        snapshot = await _load_latest_classification_snapshot(db, profile_id)
         if snapshot is None:
             continue
-        missing_before = sum(
-            1
-            for row in snapshot.rows
-            if row.constituent_instrument is not None
-            and (
-                row.constituent_instrument.equity_detail is None
-                or not (
-                    row.constituent_instrument.equity_detail.industry
-                    or row.constituent_instrument.equity_detail.sector
-                )
-            )
-        )
+        before, missing_before = _snapshot_classification_counts(snapshot)
         if missing_before == 0:
             continue
         if candidate_profiles >= max(0, max_profiles):
             break
         candidate_profiles += 1
-        before = sum(
-            1
-            for row in snapshot.rows
-            if row.constituent_instrument is not None
-            and row.constituent_instrument.equity_detail is not None
-            and (
-                row.constituent_instrument.equity_detail.industry
-                or row.constituent_instrument.equity_detail.sector
-            )
-        )
         try:
             await reconcile_snapshot_constituents(
                 db,
@@ -1471,33 +1538,17 @@ async def reconcile_all_etf_holdings_classifications(
             )
         except Exception as exc:  # noqa: BLE001 - isolate one profile's maintenance failure.
             failed += 1
+            profile = await _reload_profile(db, profile_id) or profile
             await _record_failure(db, profile, exc)
             await db.flush()
             continue
-        after = sum(
-            1
-            for row in snapshot.rows
-            if row.constituent_instrument is not None
-            and row.constituent_instrument.equity_detail is not None
-            and (
-                row.constituent_instrument.equity_detail.industry
-                or row.constituent_instrument.equity_detail.sector
-            )
-        )
+        snapshot = await _load_latest_classification_snapshot(db, profile_id)
+        if snapshot is None:
+            continue
+        after, missing_after = _snapshot_classification_counts(snapshot)
         processed += 1
         enriched += max(0, after - before)
-        remaining += sum(
-            1
-            for row in snapshot.rows
-            if row.constituent_instrument is not None
-            and (
-                row.constituent_instrument.equity_detail is None
-                or not (
-                    row.constituent_instrument.equity_detail.industry
-                    or row.constituent_instrument.equity_detail.sector
-                )
-            )
-        )
+        remaining += missing_after
     await db.flush()
     return {
         "profiles": candidate_profiles,
