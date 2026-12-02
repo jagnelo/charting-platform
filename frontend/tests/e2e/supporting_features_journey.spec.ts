@@ -284,13 +284,20 @@ test('supporting alerts — create a non-triggering rule, edit, pause/resume, re
   await expect(row).toHaveCount(1)
   const editedNote = `journey-alert-${Date.now().toString(36)}`
   const notes = row.locator('.td-notes input')
-  await notes.fill(editedNote)
-  const noteUpdate = page.waitForResponse(response =>
-    new URL(response.url()).pathname === `/api/v1/alerts/price/${alert.id}`
-    && response.request().method() === 'PATCH',
-  )
-  await notes.press('Tab')
-  expect((await noteUpdate).ok()).toBe(true)
+  // Opening the view reloads every alert list. Each reload re-renders the
+  // table, and Vue always re-applies `:value`, so a reload landing between the
+  // fill and the blur wipes the typed note and no change event (PATCH) fires.
+  // Retry the edit until the PATCH carrying the note is observed.
+  await expect(async () => {
+    const noteUpdate = page.waitForResponse(response =>
+      new URL(response.url()).pathname === `/api/v1/alerts/price/${alert.id}`
+      && response.request().method() === 'PATCH'
+      && response.request().postData()?.includes(editedNote) === true,
+    { timeout: 5_000 })
+    await notes.fill(editedNote)
+    await notes.press('Tab')
+    expect((await noteUpdate).ok()).toBe(true)
+  }).toPass({ timeout: 45_000 })
 
   const pause = page.waitForResponse(response =>
     new URL(response.url()).pathname === `/api/v1/alerts/price/${alert.id}`
