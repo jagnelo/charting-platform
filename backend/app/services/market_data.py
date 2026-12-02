@@ -654,6 +654,86 @@ async def _fresh_profile_from_cache(
     return None
 
 
+_OBSERVATION_VALUE_QUANTUM = {
+    "open": Decimal("0.00000001"),
+    "high": Decimal("0.00000001"),
+    "low": Decimal("0.00000001"),
+    "close": Decimal("0.00000001"),
+    "vwap": Decimal("0.00000001"),
+    "volume": Decimal("0.0001"),
+}
+
+
+def _observation_value_signature(row: Any) -> tuple:
+    """Comparable (storage-precision) values that define an observation revision.
+
+    ``row`` is either a persisted observation or an insert mapping; numbers are
+    rounded to the column scale so a float/Decimal from the provider compares
+    equal to what PostgreSQL stored.
+    """
+
+    get = row.get if isinstance(row, dict) else lambda name: getattr(row, name)
+    values: list[Any] = []
+    for name, quantum in _OBSERVATION_VALUE_QUANTUM.items():
+        value = get(name)
+        values.append(None if value is None else Decimal(str(value)).quantize(quantum))
+    values.append(get("adjustment_basis"))
+    values.append(get("adjustment_version"))
+    return tuple(values)
+
+
+async def _latest_observation_signatures(
+    db: AsyncSession, *, data_source_id: int, rows: list[dict]
+) -> dict[tuple, tuple]:
+    """Latest stored value signature per bar key, for the keys in ``rows``."""
+
+    groups: dict[tuple, list[datetime]] = {}
+    for row in rows:
+        groups.setdefault((row["instrument_id"], row["timeframe"], row["is_adjusted"]), []).append(
+            row["ts"]
+        )
+    latest: dict[tuple, tuple] = {}
+    for (instrument_id, timeframe, is_adjusted), stamps in groups.items():
+        ranked = (
+            select(
+                MarketBarObservation.ts,
+                MarketBarObservation.scope_key,
+                MarketBarObservation.open,
+                MarketBarObservation.high,
+                MarketBarObservation.low,
+                MarketBarObservation.close,
+                MarketBarObservation.volume,
+                MarketBarObservation.vwap,
+                MarketBarObservation.adjustment_basis,
+                MarketBarObservation.adjustment_version,
+                func.row_number()
+                .over(
+                    partition_by=(MarketBarObservation.ts, MarketBarObservation.scope_key),
+                    order_by=(
+                        MarketBarObservation.observed_at.desc(),
+                        MarketBarObservation.id.desc(),
+                    ),
+                )
+                .label("rn"),
+            )
+            .where(
+                MarketBarObservation.instrument_id == instrument_id,
+                MarketBarObservation.data_source_id == data_source_id,
+                MarketBarObservation.timeframe == timeframe,
+                MarketBarObservation.is_adjusted.is_(bool(is_adjusted)),
+                MarketBarObservation.ts >= min(stamps),
+                MarketBarObservation.ts <= max(stamps),
+            )
+            .subquery()
+        )
+        result = await db.execute(select(ranked).where(ranked.c.rn == 1))
+        for stored in result.all():
+            latest[
+                (instrument_id, timeframe, bool(is_adjusted), _as_utc(stored.ts), stored.scope_key)
+            ] = _observation_value_signature(stored._mapping)
+    return latest
+
+
 async def _record_bar_observations(
     db: AsyncSession,
     bars: list[OHLCVBar],
@@ -662,9 +742,61 @@ async def _record_bar_observations(
     provider_symbol: str | None,
     observed_at: datetime | None = None,
 ) -> None:
+    """Append provider bar observations, skipping unchanged re-observations.
+
+    ``observed_at`` is part of the unique key, so without a value comparison
+    every refresh re-inserted identical OHLCV. A bar is only recorded when no
+    observation exists yet for its key or when its values differ from the most
+    recent stored observation (a provider revision). Refresh freshness is
+    tracked separately (``InstrumentDatasetState`` / ``ohlcv_bar``), not by
+    observation rows.
+    """
+
     if not bars:
         return
     observed_at = observed_at or datetime.now(UTC)
+    rows = [
+        {
+            "instrument_id": bar.instrument_id,
+            "data_source_id": data_source_id,
+            "market_series_id": bar.market_series_id,
+            "provider_symbol": provider_symbol,
+            "timeframe": bar.timeframe,
+            "session": bar.session,
+            "scope_key": _bar_scope_key(bar),
+            "ts": bar.ts,
+            "observed_at": observed_at,
+            "open": bar.open,
+            "high": bar.high,
+            "low": bar.low,
+            "close": bar.close,
+            "volume": bar.volume,
+            "vwap": bar.vwap,
+            "is_adjusted": bar.is_adjusted,
+            "adjustment_basis": bar.adjustment_basis,
+            "adjustment_version": bar.adjustment_version,
+            "source_payload": bar.provenance,
+        }
+        for bar in bars
+    ]
+    latest = await _latest_observation_signatures(db, data_source_id=data_source_id, rows=rows)
+    if latest:
+        rows = [
+            row
+            for row in rows
+            if latest.get(
+                (
+                    row["instrument_id"],
+                    row["timeframe"],
+                    bool(row["is_adjusted"]),
+                    _as_utc(row["ts"]),
+                    row["scope_key"],
+                )
+            )
+            != _observation_value_signature(row)
+        ]
+    if not rows:
+        return
     await db.execute(
         # Use the column conflict target instead of the constraint name so the
         # persistence boundary remains executable on both PostgreSQL and the
@@ -682,30 +814,7 @@ async def _record_bar_observations(
                 "observed_at",
             ]
         ),
-        [
-            {
-                "instrument_id": bar.instrument_id,
-                "data_source_id": data_source_id,
-                "market_series_id": bar.market_series_id,
-                "provider_symbol": provider_symbol,
-                "timeframe": bar.timeframe,
-                "session": bar.session,
-                "scope_key": _bar_scope_key(bar),
-                "ts": bar.ts,
-                "observed_at": observed_at,
-                "open": bar.open,
-                "high": bar.high,
-                "low": bar.low,
-                "close": bar.close,
-                "volume": bar.volume,
-                "vwap": bar.vwap,
-                "is_adjusted": bar.is_adjusted,
-                "adjustment_basis": bar.adjustment_basis,
-                "adjustment_version": bar.adjustment_version,
-                "source_payload": bar.provenance,
-            }
-            for bar in bars
-        ],
+        rows,
     )
 
 

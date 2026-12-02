@@ -382,6 +382,13 @@ async def scheduled_refresh_tracking_retention(ctx: dict):
     return await prune_refresh_tracking_task(ctx)
 
 
+async def scheduled_bar_observation_retention(ctx: dict):
+    """Bounded, resumable pruning of redundant market_bar_observation rows."""
+    from app.tasks.instrument_dedup_tasks import prune_bar_observations_task
+
+    return await prune_bar_observations_task(ctx)
+
+
 async def scheduled_daily_id_bootstrap(ctx: dict):
     if not settings.INSTRUMENT_SYNC_SCHEDULE_ENABLED:
         logger.info("Instrument sync schedule disabled; skipping stable ID bootstrap")
@@ -713,6 +720,7 @@ class WorkerSettings:
         scheduled_daily_id_bootstrap,
         scheduled_instrument_duplicate_merge,
         scheduled_refresh_tracking_retention,
+        scheduled_bar_observation_retention,
         scheduled_daily_history_refresh,
         scheduled_refresh_queue_process,
         scheduled_etf_holdings_refresh,
@@ -829,6 +837,14 @@ class WorkerSettings:
                 scheduled_refresh_tracking_retention,
                 minute={11, 41},
                 timeout=max(60, int(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS) + 120),
+            ),
+        )
+    if settings.MARKET_BAR_OBSERVATION_RETENTION_ENABLED:
+        cron_jobs += (
+            cron(
+                scheduled_bar_observation_retention,
+                minute={26, 56},
+                timeout=max(60, int(settings.MARKET_BAR_OBSERVATION_RETENTION_MAX_SECONDS) + 120),
             ),
         )
     if settings.OPTIONS_REFRESH_ENABLED:

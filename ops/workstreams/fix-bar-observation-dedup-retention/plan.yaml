@@ -1,0 +1,76 @@
+schema: 4
+branch: fix/bar-observation-dedup-retention
+base_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
+parent_branch: staging
+parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-02 the human asked for this
+  topic ("clean unnecessary resources from storage ... especially given we are low on storage"). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  market_bar_observation was 17 GB (28.6M rows, about 7.4 rows per bar key) and grew 0.5-2.5M rows/day
+  because observed_at is in the unique key, so every refresh re-inserted identical OHLCV.
+  _record_bar_observations now pre-fetches the latest stored observation per key in the batch and inserts
+  only new keys or changed values (storage-precision compare, NULL-safe). A new batched, time-boxed,
+  Redis-cursor-resumable prune (cron :26/:56, 7-day minimum age, 5000-id batches, 240 s) deletes rows
+  identical to their predecessor when a newer observation exists, keeping the first row of each identical
+  run, every revision and the latest. ohlcv_coverage now picks the latest observation deterministically.
+  No migration. Requires integration_capture: exact branch HEAD.
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  150 focused unit tests and 3 testcontainers PostgreSQL tests (writer dedup, revisions, prune
+  keep-first/keep-latest/age/budget/batching) pass; orchestrator EXPLAIN ANALYZE of the prune candidate
+  query on production (read-only transaction): index-only probes, 10-205 ms per 5000-id batch, about half
+  of a mid-table batch is deletable.
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
+scope:
+  - "Skip inserting market_bar_observation rows identical to the latest stored observation of the same bar key"
+  - "Bounded resumable retention task pruning redundant historical observations"
+  - "Audit of market_bar_observation readers"
+owned_paths:
+  - backend/app/services/market_data.py
+  - backend/app/services/market_bar_observation_retention.py
+  - backend/app/services/ohlcv_coverage.py
+  - backend/app/tasks/instrument_dedup_tasks.py
+  - backend/app/workers/arq_worker.py
+  - backend/app/config.py
+  - backend/tests
+  - ops/workstreams/fix-bar-observation-dedup-retention
+dependencies: []
+acceptance_criteria:
+  - id: AC1
+    text: "A re-observation whose open/high/low/close/volume/vwap/adjustment_basis/adjustment_version equal the latest stored observation for the same key is not inserted; a changed value is inserted."
+  - id: AC2
+    text: "A bounded, batched, resumable prune task deletes observations identical to their immediate predecessor, older than MIN_AGE_DAYS and not the latest of their key, keeping the first of each identical run, every revision and the latest; young rows are untouched."
+  - id: AC3
+    text: "No reader of market_bar_observation depends on repeated identical observations; the storage reconciliation compares against the latest observation deterministically."
+  - id: AC4
+    text: "No migration or new index is required."
+  - id: AC5
+    text: "Unit tests and a PostgreSQL integration test cover write dedup, revision recording, prune keep/delete rules, batch/time budget and resumption."
+branch_tests:
+  - "cd backend && uv run pytest --override-ini addopts= tests/unit/services/test_market_bar_observation_dedup.py tests/unit/services/test_market_data.py tests/unit/workers/test_arq_worker.py"
+  - "cd backend && uv run pytest --override-ini addopts= tests/integration/test_bar_observation_dedup_retention_postgres.py"
+branch_tests_reason: unit and real-PostgreSQL integration coverage of changed write and prune paths
+live_test_impact: none
+migration_impact: none (relies on existing uq_market_bar_observation index)
+deployment_impact: none
+status: ready_for_integration
+remaining_gaps: 
+  - "Deleted space is reused inside PostgreSQL; returning it to the OS needs pg_repack or VACUUM FULL, an operator step not taken."
+  - "Full pass time on 28.8M ids is estimated (about 5-7 runs)."
+  - "Production deployment needs the human explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3, AC4, AC5]
+  total: 5
+  current_phase: validation
+  current_blocker: none
+  next_action: "Integrate with the 2026-11-30 fix branches; deploy only on explicit human approval."

@@ -41,3 +41,38 @@ async def prune_refresh_tracking_task(ctx: dict | None = None) -> dict:
     if summary["deleted"]:
         logger.info("refresh tracking retention pass: %s", summary)
     return summary
+
+
+_BAR_OBSERVATION_CURSOR_KEY = "retention:market_bar_observation:after_id"
+
+
+async def prune_bar_observations_task(ctx: dict | None = None) -> dict:
+    """Prune redundant market_bar_observation rows (bounded, resumable)."""
+
+    from app.services.market_bar_observation_retention import prune_redundant_bar_observations
+
+    if not settings.MARKET_BAR_OBSERVATION_RETENTION_ENABLED:
+        return {"skipped": True, "reason": "bar observation retention disabled"}
+    redis = (ctx or {}).get("redis")
+    start_after_id = 0
+    if redis is not None:
+        try:
+            raw = await redis.get(_BAR_OBSERVATION_CURSOR_KEY)
+            start_after_id = int(raw or 0)
+        except Exception:  # cursor is an optimisation; restart from the beginning
+            logger.warning("bar observation retention cursor unreadable", exc_info=True)
+    summary = await prune_redundant_bar_observations(
+        AsyncSessionLocal,
+        min_age_days=float(settings.MARKET_BAR_OBSERVATION_RETENTION_MIN_AGE_DAYS),
+        batch_size=int(settings.MARKET_BAR_OBSERVATION_RETENTION_BATCH_SIZE),
+        max_seconds=float(settings.MARKET_BAR_OBSERVATION_RETENTION_MAX_SECONDS),
+        start_after_id=start_after_id,
+    )
+    if redis is not None:
+        try:
+            await redis.set(_BAR_OBSERVATION_CURSOR_KEY, str(summary["next_after_id"]))
+        except Exception:
+            logger.warning("bar observation retention cursor not saved", exc_info=True)
+    if summary["deleted"]:
+        logger.info("bar observation retention pass: %s", summary)
+    return summary

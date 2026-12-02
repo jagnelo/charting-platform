@@ -1,0 +1,65 @@
+{
+  "acceptance_criteria": [],
+  "active_session_id": "968c499e-6b6a-46b5-94ae-674c50145af9",
+  "branch": "fix/bar-observation-dedup-retention",
+  "dirty_paths": [],
+  "docker": {
+    "accounting_complete": true,
+    "available": true,
+    "build_cache_bytes": null,
+    "container_count": 0,
+    "containers": [],
+    "known_bytes": 0,
+    "over_budget": false,
+    "projects": [
+      "charting-dev-fix-bar-observation-dedup-retention-c39f3a3e",
+      "charting-stack-fix-bar-observation-dedup-retention-c39f3a3e"
+    ],
+    "testcontainer_sessions": [],
+    "threshold_bytes": 5000000000,
+    "unattributed_shared_layers_excluded": true,
+    "unique_image_bytes": 0,
+    "unknown_components": [],
+    "volume_bytes": 0,
+    "volume_count": 0,
+    "worktree_id": "fix-bar-observation-dedup-retention-c39f3a3e71"
+  },
+  "goal_budget_policy": "unbounded_unless_human_authorized",
+  "goal_objective": "Advance fix/bar-observation-dedup-retention: clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage. Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree.",
+  "goal_request": {
+    "objective": "Advance fix/bar-observation-dedup-retention: clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage. Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree."
+  },
+  "goal_request_state": "planning_required",
+  "goal_state": "planning_required",
+  "head": "e5cbdba87ef1ae38b661f0b958d422e186fef8aa",
+  "implementation_sha": "368c95bdd0d983017b2804965803e2ddf9d898cb",
+  "local_validation_profile": "pending_agent_assessment",
+  "next_action": "run make agent-session-start",
+  "parent_branch": "staging",
+  "plan_hash": "56ba75c1ccb6245980de1f9c5b57d7e1ae7ab2316bff6ec0d98e5973af524bf1",
+  "planning_required": true,
+  "planning_state": "draft",
+  "previous_session_ids": [],
+  "progress": {
+    "completed": [],
+    "current_blocker": "none",
+    "current_phase": "plan",
+    "total": 0
+  },
+  "remote": "e5cbdba87ef1ae38b661f0b958d422e186fef8aa",
+  "remote_sha": "e5cbdba87ef1ae38b661f0b958d422e186fef8aa",
+  "remote_synchronized": true,
+  "retained_docker_resources": [],
+  "schema": 2,
+  "session_id": "968c499e-6b6a-46b5-94ae-674c50145af9",
+  "validation_tier": "full_integration",
+  "workstream": "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention/ops/workstreams/fix-bar-observation-dedup-retention",
+  "workstream_files": [
+    "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention/ops/workstreams/fix-bar-observation-dedup-retention/plan.yaml",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention/ops/workstreams/fix-bar-observation-dedup-retention/handoff.md",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention/ops/workstreams/fix-bar-observation-dedup-retention/validation.jsonl",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention/ops/workstreams/fix-bar-observation-dedup-retention/session.json"
+  ],
+  "worktree": "/home/m920q/charting-platform/.ai/worktrees/fix-bar-observation-dedup-retention",
+  "worktree_id": "fix-bar-observation-dedup-retention-c39f3a3e71"
+}
