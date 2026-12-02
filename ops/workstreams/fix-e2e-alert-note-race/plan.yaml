@@ -1,0 +1,34 @@
+schema: 4
+branch: fix/e2e-alert-note-race
+base_sha: 1e5d041efcf5f0f065a455d0735f9e62d124aad4
+parent_branch: staging
+parent_sha: 1e5d041efcf5f0f065a455d0735f9e62d124aad4
+dependency_authorization: "Human 2026-12-02 Yes fix all three; gate remediation under 2026-11-13 workflow delegation"
+human_intent_authorization: "Fix racy alerts journey e2e note edit that failed the staging gate for 1e5d041e"
+planning_state: draft
+human_closure_authorization: pending
+closure_summary: pending
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: pending_agent_assessment
+local_validation_reason: pending agent assessment from changed paths and runtime impact
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Fix racy alerts journey e2e note edit that failed the staging gate for 1e5d041e"
+scope: []
+owned_paths: []
+dependencies: []
+acceptance_criteria: []
+branch_tests: []
+branch_tests_reason: pending agent assessment
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: authorized
+remaining_gaps: []
+progress:
+  completed: []
+  total: 0
+  current_phase: plan
+  current_blocker: none
+  next_action: complete the branch-owned plan before creating a goal
