@@ -58,9 +58,8 @@ acceptance_criteria:
   - id: AC4
     text: "seed_universe continues total-only pages at offset+len(quotes) and still rejects empty pages before total and changed totals"
 branch_tests:
-  - backend/tests/unit/services/test_market_universe_completion.py
-  - backend/tests/unit/services/test_provider_persistence.py
-  - backend/tests/integration/test_market_universe_run_closing_postgres.py
+  - "cd backend && uv run pytest --override-ini addopts= -q tests/unit/services/test_market_universe_completion.py tests/unit/services/test_market_universe.py tests/unit/services/test_provider_persistence.py tests/unit/workers"
+  - "cd backend && uv run pytest --override-ini addopts= -q tests/integration/test_market_universe_run_closing_postgres.py tests/integration/test_market_universe_reconciliation.py"
 branch_tests_reason: unit tests for each behaviour plus PostgreSQL integration for reaper, cancellation close and real deadlock replay
 live_test_impact: none
 migration_impact: none
