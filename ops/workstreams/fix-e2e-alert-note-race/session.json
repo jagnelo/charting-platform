@@ -1,20 +1,65 @@
 {
-  "schema": 2,
+  "acceptance_criteria": [],
+  "active_session_id": "7df9bc3a-8954-4642-87ce-3b1cc6a990e4",
   "branch": "fix/e2e-alert-note-race",
-  "parent_branch": "staging",
-  "implementation_sha": "1e5d041efcf5f0f065a455d0735f9e62d124aad4",
-  "remote_sha": null,
-  "active_session_id": null,
-  "previous_session_ids": [],
-  "goal_state": "not_started",
+  "dirty_paths": [],
+  "docker": {
+    "accounting_complete": true,
+    "available": true,
+    "build_cache_bytes": null,
+    "container_count": 0,
+    "containers": [],
+    "known_bytes": 0,
+    "over_budget": false,
+    "projects": [
+      "charting-dev-fix-e2e-alert-note-race-ac711a6a",
+      "charting-stack-fix-e2e-alert-note-race-ac711a6a"
+    ],
+    "testcontainer_sessions": [],
+    "threshold_bytes": 5000000000,
+    "unattributed_shared_layers_excluded": true,
+    "unique_image_bytes": 0,
+    "unknown_components": [],
+    "volume_bytes": 0,
+    "volume_count": 0,
+    "worktree_id": "fix-e2e-alert-note-race-ac711a6a09"
+  },
   "goal_budget_policy": "unbounded_unless_human_authorized",
+  "goal_objective": "Advance fix/e2e-alert-note-race: Fix racy alerts journey e2e note edit that failed the staging gate for 1e5d041e. Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree.",
+  "goal_request": {
+    "objective": "Advance fix/e2e-alert-note-race: Fix racy alerts journey e2e note edit that failed the staging gate for 1e5d041e. Acceptance criteria: complete the durable branch plan first. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree."
+  },
+  "goal_request_state": "planning_required",
+  "goal_state": "planning_required",
+  "head": "ce38e9e2ed95cd30974f5766d5aed20824aa2df5",
+  "implementation_sha": "1e5d041efcf5f0f065a455d0735f9e62d124aad4",
+  "local_validation_profile": "pending_agent_assessment",
+  "next_action": "run make agent-session-start",
+  "parent_branch": "staging",
+  "plan_hash": "18e90507682d021f64fdb40340a530a6370d5e21f6f6772fbfedb280aca24b91",
+  "planning_required": true,
   "planning_state": "draft",
+  "previous_session_ids": [],
   "progress": {
     "completed": [],
-    "total": 0,
+    "current_blocker": "none",
     "current_phase": "plan",
-    "current_blocker": "none"
+    "total": 0
   },
-  "next_action": "run make agent-session-start",
-  "retained_docker_resources": []
+  "remote": "106ff83af300aa374decfe96c20c98ea437fdcd1",
+  "remote_sha": "106ff83af300aa374decfe96c20c98ea437fdcd1",
+  "remote_synchronized": false,
+  "retained_docker_resources": [],
+  "schema": 2,
+  "session_id": "7df9bc3a-8954-4642-87ce-3b1cc6a990e4",
+  "validation_tier": "full_integration",
+  "workstream": "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race/ops/workstreams/fix-e2e-alert-note-race",
+  "workstream_files": [
+    "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race/ops/workstreams/fix-e2e-alert-note-race/plan.yaml",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race/ops/workstreams/fix-e2e-alert-note-race/handoff.md",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race/ops/workstreams/fix-e2e-alert-note-race/validation.jsonl",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race/ops/workstreams/fix-e2e-alert-note-race/session.json"
+  ],
+  "worktree": "/home/m920q/charting-platform/.ai/worktrees/fix-e2e-alert-note-race",
+  "worktree_id": "fix-e2e-alert-note-race-ac711a6a09"
 }
