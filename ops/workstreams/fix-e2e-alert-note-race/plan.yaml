@@ -25,10 +25,19 @@ local_validation_reason: >-
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Fix racy alerts journey e2e note edit that failed the staging gate for 1e5d041e"
-scope: []
-owned_paths: []
+scope:
+  - Make the supporting alerts journey note edit tolerate the alerts view's mount-time list reloads, which re-render the table and wipe a typed note before blur.
+owned_paths:
+  - frontend/tests/e2e/supporting_features_journey.spec.ts
+  - ops/workstreams/fix-e2e-alert-note-race/plan.yaml
 dependencies: []
-acceptance_criteria: []
+acceptance_criteria:
+  - id: AC1
+    text: "No assertion is removed, skipped or loosened and no Playwright retry setting is raised; the note PATCH must still succeed and persist across reload."
+  - id: AC2
+    text: "The note PATCH wait is registered before its triggering blur and matches only a PATCH carrying the edited note."
+  - id: AC3
+    text: "Playwright lists the touched spec file."
 branch_tests:
   - cd frontend && npm ci --no-audit --no-fund && npx playwright test --list tests/e2e/supporting_features_journey.spec.ts
 branch_tests_reason: Spec compiles and lists offline; the edited flow is exercised by exact-source CI and the staging e2e-functional stage.
@@ -39,8 +48,8 @@ status: ready_for_integration
 remaining_gaps: 
   - "Production deployment needs the human's explicit approval."
 progress: 
-  completed: []
-  total: 0
+  completed: [AC1, AC2, AC3]
+  total: 3
   current_phase: validation
   current_blocker: none
   next_action: "integrate with staging remediation"
