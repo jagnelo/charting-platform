@@ -2,6 +2,7 @@
 Background data tasks — bulk historical fetches.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -50,7 +51,11 @@ from app.services.market_refresh_queue import (
     enqueue_refresh_job,
     retry_refresh_job,
 )
-from app.services.market_universe import reconcile_us_universe, record_core_daily_coverage
+from app.services.market_universe import (
+    plan_reconciliation_units,
+    reconcile_us_universe,
+    record_core_daily_coverage,
+)
 from app.services.provider_runtime import (
     ProviderNoDataError,
     ProviderQuotaUnknownError,
@@ -3790,14 +3795,127 @@ async def run_market_data_shadow_report(ctx: dict) -> dict:
         return report
 
 
+UNIVERSE_UNIT_JOB = "reconcile_market_universe_unit"
+UNIVERSE_COVERAGE_JOB = "record_core_daily_coverage_job"
+
+
+def _universe_unit_key(provider_names: list[str]) -> str:
+    return "+".join(sorted(provider_names))
+
+
+def _universe_unit_job_id(day: str, index: int, unit: list[str]) -> str:
+    return f"market-universe-reconcile:{day}:{index}:{_universe_unit_key(unit)}"
+
+
+async def _enqueue_universe_unit(redis, day: str, units: list[list[str]], index: int):
+    """Enqueue unit ``index`` of the day's ordered plan (None if already queued/past end)."""
+
+    if index >= len(units):
+        return None
+    return await redis.enqueue_job(
+        UNIVERSE_UNIT_JOB,
+        units,
+        index,
+        day,
+        _job_id=_universe_unit_job_id(day, index, units[index]),
+        _expires=86_400,
+    )
+
+
 async def reconcile_market_universe(ctx: dict) -> dict:
-    """Reconcile complete US discovery feeds, then record core D1 coverage."""
+    """Daily cron entry: run the reconciliation as a chain of per-provider jobs.
+
+    One arq job for every provider exceeded its timeout and a failure stopped
+    the rest. With a Redis queue only the FIRST unit is enqueued; each unit job
+    enqueues the next in a ``finally`` so exactly one reconciliation job is in
+    flight (a parallel fan-out would hold most worker slots for hours, buys
+    nothing under the provider quota-ledger lock, and raises instrument-row
+    deadlock pressure). Job ids are scoped by UTC day and index, so a repeated
+    cron tick or restart cannot double-run a unit. Without a queue (CLI/tests)
+    units run sequentially in-process, each isolated from the others' failures.
+    """
 
     async with AsyncSessionLocal() as db:
-        reconciliation = await reconcile_us_universe(db)
+        units = await plan_reconciliation_units(db)
+    day = datetime.now(UTC).date().isoformat()
+    redis = ctx.get("redis")
+    if redis is None:
+        results = []
+        for unit in units:
+            results.append(await _run_universe_unit(unit))
+        coverage = await _run_core_daily_coverage()
+        return {"queued": False, "units": results, "coverage": coverage}
+
+    first = await _enqueue_universe_unit(redis, day, units, 0)
+    coverage_job = await redis.enqueue_job(
+        UNIVERSE_COVERAGE_JOB,
+        _job_id=f"market-universe-coverage:{day}",
+        _expires=86_400,
+    )
+    return {
+        "queued": True,
+        "units": [_universe_unit_key(unit) for unit in units],
+        "first_unit_queued": first is not None,
+        "coverage_queued": coverage_job is not None,
+    }
+
+
+async def _run_universe_unit(provider_names: list[str]) -> dict:
+    try:
+        async with AsyncSessionLocal() as db:
+            return await reconcile_us_universe(db, provider_names=provider_names)
+    except Exception as exc:  # noqa: BLE001 - one unit must not stop the others.
+        logger.warning(
+            "universe reconciliation unit %s failed: %s",
+            provider_names,
+            bounded_redact_provider_message(exc, max_length=500),
+        )
+        return {
+            "status": "failed",
+            "providers": list(provider_names),
+            "runs": [],
+            "error": bounded_redact_provider_message(exc, max_length=500),
+        }
+
+
+async def reconcile_market_universe_unit(
+    ctx: dict, units: list[list[str]], index: int, day: str
+) -> dict:
+    """Reconcile unit ``index`` of the day's plan, then always chain to the next.
+
+    The next unit is enqueued in ``finally`` so a failing unit, or one cancelled
+    by the arq job timeout (CancelledError), still continues the chain. The
+    enqueue is shielded so the cancellation cannot abort it, and it never
+    replaces or swallows the in-flight exception/cancellation.
+    """
+
+    try:
+        return await _run_universe_unit(list(units[index]))
+    finally:
+        redis = ctx.get("redis")
+        if redis is not None and index + 1 < len(units):
+            try:
+                await asyncio.shield(_enqueue_universe_unit(redis, day, units, index + 1))
+            except BaseException:  # noqa: BLE001 - never mask the unit's own outcome.
+                logger.error(
+                    "Could not enqueue next universe reconciliation unit %d/%d",
+                    index + 1,
+                    len(units),
+                    exc_info=True,
+                )
+
+
+async def _run_core_daily_coverage() -> dict:
+    async with AsyncSessionLocal() as db:
         coverage = await record_core_daily_coverage(db)
         await db.commit()
-        return {"reconciliation": reconciliation, "coverage": coverage}
+        return coverage
+
+
+async def record_core_daily_coverage_job(ctx: dict) -> dict:
+    """Record core D1 coverage independently of the universe reconciliation."""
+
+    return await _run_core_daily_coverage()
 
 
 async def refresh_provider_account_usage_snapshots(ctx: dict) -> dict:

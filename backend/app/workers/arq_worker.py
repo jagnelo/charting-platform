@@ -11,7 +11,7 @@ import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from arq import cron
+from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.config import clamped_worker_max_jobs, settings
@@ -608,7 +608,29 @@ async def scheduled_edgar_ipo_directory_scan(ctx: dict):
     return await refresh_edgar_ipo_pipeline_for_sec_directory(ctx)
 
 
+# The cron job only plans and enqueues one job per provider unit, but keep its
+# generous budget: the in-process fallback (no Redis) runs every unit inline.
 UNIVERSE_RECONCILIATION_TIMEOUT_SECONDS = 3600
+# Each provider unit has its own budget (observed Alpaca/EDGAR passes take
+# 1400-1700s each at production volume).
+UNIVERSE_RECONCILIATION_UNIT_TIMEOUT_SECONDS = 7200
+UNIVERSE_COVERAGE_TIMEOUT_SECONDS = 3600
+
+
+async def task_reconcile_market_universe_unit(ctx: dict, provider_names: list[str]):
+    """Reconcile one provider unit (enqueued by the daily reconciliation cron)."""
+
+    from app.tasks.data_tasks import reconcile_market_universe_unit
+
+    return await reconcile_market_universe_unit(ctx, provider_names)
+
+
+async def task_record_core_daily_coverage(ctx: dict):
+    """Record core D1 coverage (enqueued by the daily reconciliation cron)."""
+
+    from app.tasks.data_tasks import record_core_daily_coverage_job
+
+    return await record_core_daily_coverage_job(ctx)
 
 
 async def scheduled_market_universe_reconciliation(ctx: dict):
@@ -710,6 +732,16 @@ class WorkerSettings:
         scheduled_edgar_ipo_directory_scan,
         scheduled_market_event_prelisting,
         scheduled_market_universe_reconciliation,
+        func(
+            task_reconcile_market_universe_unit,
+            name="reconcile_market_universe_unit",
+            timeout=UNIVERSE_RECONCILIATION_UNIT_TIMEOUT_SECONDS,
+        ),
+        func(
+            task_record_core_daily_coverage,
+            name="record_core_daily_coverage_job",
+            timeout=UNIVERSE_COVERAGE_TIMEOUT_SECONDS,
+        ),
         scheduled_provider_account_usage_refresh,
     ]
     cron_jobs = (
