@@ -5,13 +5,30 @@ parent_branch: staging
 parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet)"
-planning_state: complete
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-11-30 the human asked for this
+  topic ("Yes, fix all three"). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Production 2026-11-29: scheduled_etf_holdings_refresh and scheduled_etf_holdings_classification_refresh
+  failed with MissingGreenlet. Classification read snapshot.rows after reconcile_snapshot_constituents
+  ended with db.refresh(snapshot), which expires the rows relationship; the refresh loop read
+  profile.instrument/adapter_key of up-front-loaded profiles after an earlier ETF failure expired them.
+  Loops now hold primary keys and reload each profile (selectinload instrument, populate_existing) before
+  use and before recording skip/failure/success; the classification pass reloads the snapshot with
+  explicit selectinload and counts via a helper; capability canaries reload expired profiles. Deleted
+  profiles (instrument merges) are skipped. Per-ETF failure isolation is unchanged. Requires
+  integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  Two real-asyncpg PostgreSQL regression tests failed before the fix (MissingGreenlet in classification
+  count and _record_failure) and pass after; orchestrator ran the full unit suite: 4641 passed, 4 failed
+  in test_provider_quota_contract which fail identically on unchanged master 368c95bd because the local
+  app.env sets Tiingo plan limits (CI has no app.env).
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Yes, fix all three (ETF holdings refresh and classification crons fail with MissingGreenlet)"
@@ -37,11 +54,14 @@ branch_tests_reason: real async PostgreSQL session is required to observe Missin
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "The exact production call that expired profiles in the refresh loop is inferred, not reproduced; the fix covers every expiry path."
+  - "test_etf_holdings_provider_bridge_runtime.py hung locally after 25 minutes; the staging gate runs it."
+  - "Production deployment needs the human explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3, AC4]
+  total: 4
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "Integrate with the other 2026-11-30 fix branches; deploy only on explicit human approval."
