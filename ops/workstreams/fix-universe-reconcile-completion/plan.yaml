@@ -5,13 +5,30 @@ parent_branch: staging
 parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Yes, fix all three (daily universe reconciliation never completes; weekly seed fails on Alpaca total-only pages)"
-planning_state: complete
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-11-30 the human asked for this
+  topic ("Yes, fix all three"). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Production daily universe reconciliation had not completed since 2026-11-24: EDGAR failed with
+  DeadlockDetectedError on instrument name updates (11-25..27), then the single 3600 s arq job timed out
+  (11-28, 11-29), leaving 4 runs in running and every provider after EDGAR unreconciled. The cron now
+  plans one unit per provider (cta_plan+nasdaq together) and runs them as a sequential chain: only the
+  first unit is enqueued, each unit job (7200 s timeout, own session, failure-isolated) enqueues the next
+  in a shielded finally, day+index-scoped job ids dedup repeats. Core coverage runs as its own job. Rows
+  commit in batches of 500 with bounded jittered replay on deadlock; stale running runs are reaped;
+  cancelled runs close as cancelled. seed_universe now pages total-only discovery responses (Alpaca),
+  which made the Sunday weekly seed fail. Requires integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  Orchestrator ran the full unit suite: 4659 passed, 4 failed in test_provider_quota_contract which fail
+  identically on unchanged master 368c95bd because the local app.env sets Tiingo plan limits (CI has no
+  app.env); 11 testcontainers PostgreSQL tests pass (reaper, real task cancellation close, real deadlock
+  replay, existing reconciliation and sync-run reaper suites).
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Yes, fix all three (daily universe reconciliation never completes; weekly seed fails on Alpaca total-only pages)"
@@ -48,11 +65,14 @@ branch_tests_reason: unit tests for each behaviour plus PostgreSQL integration f
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "Production-volume lock contention of the batched reconciliation is not measured."
+  - "If Redis is down when a unit finishes, the chain stops until the next daily cron."
+  - "Production deployment needs the human explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3, AC4]
+  total: 4
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "Integrate with the other 2026-11-30/12-02 fix branches; deploy only on explicit human approval."
