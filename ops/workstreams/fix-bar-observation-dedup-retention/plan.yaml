@@ -5,13 +5,29 @@ parent_branch: staging
 parent_sha: 368c95bdd0d983017b2804965803e2ddf9d898cb
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
-planning_state: complete
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-02 the human asked for this
+  topic ("clean unnecessary resources from storage ... especially given we are low on storage"). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  market_bar_observation was 17 GB (28.6M rows, about 7.4 rows per bar key) and grew 0.5-2.5M rows/day
+  because observed_at is in the unique key, so every refresh re-inserted identical OHLCV.
+  _record_bar_observations now pre-fetches the latest stored observation per key in the batch and inserts
+  only new keys or changed values (storage-precision compare, NULL-safe). A new batched, time-boxed,
+  Redis-cursor-resumable prune (cron :26/:56, 7-day minimum age, 5000-id batches, 240 s) deletes rows
+  identical to their predecessor when a newer observation exists, keeping the first row of each identical
+  run, every revision and the latest. ohlcv_coverage now picks the latest observation deterministically.
+  No migration. Requires integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: backend_unit_and_postgres_integration
-local_validation_reason: backend-only storage change with a PostgreSQL-specific prune path
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  150 focused unit tests and 3 testcontainers PostgreSQL tests (writer dedup, revisions, prune
+  keep-first/keep-latest/age/budget/batching) pass; orchestrator EXPLAIN ANALYZE of the prune candidate
+  query on production (read-only transaction): index-only probes, 10-205 ms per 5000-id batch, about half
+  of a mid-table batch is deletable.
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "clean unnecessary resources from storage, be sure to do this regularly whenever these items no longer make sense to keep, especially given we are low on storage"
@@ -47,11 +63,14 @@ branch_tests_reason: unit and real-PostgreSQL integration coverage of changed wr
 live_test_impact: none
 migration_impact: none (relies on existing uq_market_bar_observation index)
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: implementation_complete_pending_review
+status: ready_for_integration
+remaining_gaps: 
+  - "Deleted space is reused inside PostgreSQL; returning it to the OS needs pg_repack or VACUUM FULL, an operator step not taken."
+  - "Full pass time on 28.8M ids is estimated (about 5-7 runs)."
+  - "Production deployment needs the human explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3, AC4, AC5]
+  total: 5
+  current_phase: validation
   current_blocker: none
-  next_action: orchestrator review, integration validation and staging rollout
+  next_action: "Integrate with the 2026-11-30 fix branches; deploy only on explicit human approval."
