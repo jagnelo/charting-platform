@@ -302,3 +302,22 @@ def test_ibkr_futures_history_uses_explicit_provider_conid(monkeypatch):
     assert len(bars) == 1
     assert bars[0].provenance["conid"] == 123456
     assert calls[0][2]["params"]["conid"] == 123456
+
+
+@pytest.mark.parametrize(
+    ("enabled", "timeframe", "expected"),
+    [(True, Timeframe.M5, "true"), (True, Timeframe.D1, "false"), (False, Timeframe.M5, "false")],
+)
+def test_ibkr_outside_rth_follows_extended_hours_setting(monkeypatch, enabled, timeframe, expected):
+    _configure(monkeypatch, conid_map={"AAPL": 265598})
+    monkeypatch.setattr(settings, "US_EQUITY_INTRADAY_EXTENDED_HOURS", enabled)
+    start = datetime(2026, 1, 2, tzinfo=UTC)
+    calls = []
+
+    def fake_request(method, url, **kwargs):
+        calls.append(kwargs)
+        return FakeResponse({"data": []})
+
+    monkeypatch.setattr("app.providers.ibkr.httpx.request", fake_request)
+    IBKRProvider().fetch_ohlcv("AAPL", timeframe, start, start + timedelta(days=2), adjusted=False)
+    assert calls and calls[0]["params"]["outsideRth"] == expected

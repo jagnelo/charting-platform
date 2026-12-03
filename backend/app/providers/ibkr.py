@@ -404,7 +404,11 @@ class IBKRProvider:
                     "startTime": self._start_time(cursor),
                     "direction": 1,
                     "source": "Last",
-                    "outsideRth": "false",
+                    # Daily and coarser bars stay regular-session OHLC.
+                    "outsideRth": "true"
+                    if settings.US_EQUITY_INTRADAY_EXTENDED_HOURS
+                    and timeframe not in {Timeframe.D1, Timeframe.W1, Timeframe.MN}
+                    else "false",
                 },
             ),
             context="historical-data",

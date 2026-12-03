@@ -102,3 +102,33 @@ describe('user settings market-map source preferences', () => {
     consoleError.mockRestore()
   })
 })
+
+describe('user settings intraday session mode', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    vi.resetAllMocks()
+    localStorage.setItem('access_token', 'test-access-token')
+    ;(api.patch as ReturnType<typeof vi.fn>).mockResolvedValue({})
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('defaults to regular hours, ignoring missing or invalid saved values', async () => {
+    const store = useUserSettingsStore()
+    expect(store.intradaySessionMode).toBe('regular')
+    ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ chart: { intradaySessionMode: 'bogus' } })
+    await store.loadSettings()
+    expect(store.intradaySessionMode).toBe('regular')
+  })
+
+  it('loads and persists the extended mode with the chart settings', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ chart: { intradaySessionMode: 'extended' } })
+    const store = useUserSettingsStore()
+    await store.loadSettings()
+    expect(store.intradaySessionMode).toBe('extended')
+    store.intradaySessionMode = 'regular'
+    await vi.advanceTimersByTimeAsync(400)
+    const body = (api.patch as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1]
+    expect(body.settings.chart.intradaySessionMode).toBe('regular')
+  })
+})

@@ -15,12 +15,66 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Human 2026-12-03 Yes do all of this: US equity 23x5 session model, trade-date bucketing, provider extended-hours options, frontend session shading and toggle"
-scope: []
-owned_paths: []
+scope:
+  - "US-equity session model (overnight 21:00-04:00 ET Sun-Thu evenings attributed to the next trade date, pre 04:00-09:30, regular 09:30-16:00, post 16:00-20:00, early-close post ending 17:00) for Nasdaq, NYSE Arca, Cboe EDGX, MEMX and 24X from Sunday 2026-12-06 21:00 ET; XNYS/IEX/BZX keep 04:00-20:00."
+  - "Seed pre/post/overnight ExchangeSessionRule defaults and let resolve_session_window take a session code with unchanged regular behavior; no migration."
+  - "Keep regular-session-only expected bars and D1 expectations; tolerate extended-hours intraday bars; stop mapping every USD instrument to XNYS (crypto/FX get no equity calendar)."
+  - "Trade-date (20:00 ET roll) bucketing for D1/W1/MN derivation, W1 period keys and screener periods of XNYS-calendar instruments; crypto/FX keep UTC."
+  - "Maintenance intraday venue-open is the union of the day's session windows; D1/W1/MN still advance after the regular close."
+  - "US_EQUITY_INTRADAY_EXTENDED_HOURS setting (default true) drives yfinance prepost and IBKR outsideRth for intraday only; alpaca.py is not touched (owned by fix/alpaca-sip-and-daily-guard)."
+  - "GET /api/v1/instruments/{id}/sessions?start&end (120-day cap) for the frontend, plus frontend session shading and an extended-hours toggle."
+owned_paths:
+  - backend/app/services/us_equity_sessions.py
+  - backend/app/services/exchange_sessions.py
+  - backend/app/services/exchange_catalog.py
+  - backend/app/services/ohlcv_coverage.py
+  - backend/app/services/bar_aggregation.py
+  - backend/app/services/derived_timeframes.py
+  - backend/app/services/screener_engine.py
+  - backend/app/tasks/data_tasks.py
+  - backend/app/providers/yfinance.py
+  - backend/app/providers/ibkr.py
+  - backend/app/config.py
+  - backend/app/routers/coverage.py
+  - backend/app/routers/instruments.py
+  - backend/app/schemas/instrument.py
+  - backend/tests/unit/services/test_us_equity_sessions.py
+  - backend/tests/unit/routers/test_instrument_sessions_router.py
+  - backend/tests/unit/providers/test_extended_hours_setting.py
+  - backend/tests/unit/providers/test_ibkr.py
+  - frontend/src/components/chart/UPlotChart.vue
+  - frontend/src/components/chart/SessionHoursToggle.vue
+  - frontend/src/lib/api.ts
+  - frontend/src/lib/sessions.ts
+  - frontend/src/lib/uplot/plugins/session-shading.ts
+  - frontend/src/stores/userSettings.ts
+  - frontend/src/styles/workstation-tokens.css
+  - frontend/tests/unit/lib/test_sessions.test.ts
+  - frontend/tests/unit/components/test_session_hours_toggle.test.ts
+  - frontend/tests/unit/stores/test_user_settings.test.ts
+  - ops/workstreams/feat-us-equity-23x5-sessions/plan.yaml
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: "For XNAS/ARCX/EDGX/MEMX/24EQ a trade date on/after 2026-12-07 has overnight, pre, regular and post windows; Sunday 21:00 ET opens Monday's overnight; XNYS and other non-participants never have overnight; no overnight exists before the effective date or into a holiday trade date; early-close days end regular 13:00 and post 17:00; DST is correct in both directions."
+  - id: AC2
+    text: "trade_date_for rolls at 20:00 ET and session_code_for classifies instants; resolve_session_window keeps regular behavior identical and accepts pre/post/overnight from seeded rules."
+  - id: AC3
+    text: "Coverage expectations stay regular-session-only and D1 unchanged; extended-hours bars are never reported missing; USD crypto/FX instruments no longer get the XNYS calendar."
+  - id: AC4
+    text: "D1/W1/MN bucketing and W1 period keys of XNYS-calendar instruments use the trade date; crypto/FX keep UTC; no existing test assertion is weakened."
+  - id: AC5
+    text: "US_EQUITY_INTRADAY_EXTENDED_HOURS (default true) toggles yfinance prepost and IBKR outsideRth for intraday timeframes only; daily and coarser requests and alpaca.py are unchanged."
+  - id: AC6
+    text: "GET /api/v1/instruments/{id}/sessions returns {timezone, calendar, sessions[]} with empty sessions and null calendar for crypto/FX, 401 unauthenticated, 404 unknown, and 422 beyond 120 days."
+  - id: AC7
+    text: "Frontend shades sessions on intraday equity charts and exposes an extended-hours toggle persisted in user settings; frontend unit tests pass."
+branch_tests:
+  - cd backend && uv run pytest --override-ini addopts= -q tests/unit/services/test_us_equity_sessions.py tests/unit/routers/test_instrument_sessions_router.py tests/unit/providers/test_extended_hours_setting.py tests/unit/providers/test_ibkr.py
+  - cd backend && uv run pytest --override-ini addopts= -q tests/unit/services/test_exchange_catalog.py tests/unit/services/test_market_data_foundation.py tests/unit/services/test_market_series_defaults.py tests/unit/services/test_data_preparation_history_planning.py tests/unit/services/test_derived_timeframes.py tests/unit/services/test_screener_engine.py tests/unit/services/test_evaluator_preflight.py tests/unit/routers/test_calendar_router.py tests/unit/routers/test_instruments_router.py tests/unit/routers/test_coverage_router.py tests/unit/tasks/test_data_tasks.py tests/unit/tasks/test_local_history_completion.py
+  - cd backend && uv run ruff check app tests/unit/services/test_us_equity_sessions.py tests/unit/routers/test_instrument_sessions_router.py tests/unit/providers
+  - cd frontend && npm ci --no-audit --no-fund && npx vue-tsc --noEmit && npx vitest run tests/unit/lib/test_sessions.test.ts tests/unit/components/test_session_hours_toggle.test.ts tests/unit/stores/test_user_settings.test.ts
+branch_tests_reason: Targeted offline unit tests cover the session model, bucketing, coverage, provider flags and the sessions endpoint; the full backend suite, type check and browser e2e run in exact-source CI and the staging gate.
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

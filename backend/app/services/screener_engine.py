@@ -39,7 +39,9 @@ from app.services.indicators import (
     normalize_indicator_params,
     required_bars_for_indicator,
 )
+from app.services.ohlcv_coverage import coverage_calendar_for_instrument
 from app.services.research_jobs import collect_research_result, enqueue_research_run
+from app.services.us_equity_sessions import trade_date_for
 
 GRACE_PERIOD_DAYS = 7
 
@@ -576,10 +578,15 @@ async def _get_universe(db: AsyncSession, screener: ScreenerDefinition) -> list[
 # ── Calendar-aware price-change period lookback ───────────────────────────────
 
 
-def _period_start(period: str) -> datetime:
-    """Return the UTC start datetime for a named price-change period."""
+def _period_start(period: str, *, trade_date_calendar: bool = False) -> datetime:
+    """Return the UTC start datetime for a named price-change period.
+
+    With ``trade_date_calendar`` (US equities) "today" is the trade date, which
+    rolls at 20:00 ET, so Sunday evening already belongs to Monday's periods.
+    Crypto/FX keep the UTC date.
+    """
     now = datetime.now(UTC)
-    today = now.date()
+    today = trade_date_for(now) if trade_date_calendar else now.date()
     if period == "1D":
         return datetime(today.year, today.month, today.day, tzinfo=UTC) - timedelta(days=1)
     if period == "1W":
@@ -842,7 +849,9 @@ async def _evaluate_condition(
         if len(data.closes) < 2 or len(data.timestamps) < 2:
             return False, computed
 
-        period_start_ts = _period_start(period).timestamp()
+        period_start_ts = _period_start(
+            period, trade_date_calendar=coverage_calendar_for_instrument(instrument) == "XNYS"
+        ).timestamp()
         # Find the first bar at or after the period start
         ref_idx = None
         for i, ts in enumerate(data.timestamps):
@@ -889,7 +898,9 @@ async def _evaluate_condition(
         if len(d1_data.closes) < 2 or len(d1_data.timestamps) < 2:
             return False, computed
 
-        period_start_ts = _period_start(period).timestamp()
+        period_start_ts = _period_start(
+            period, trade_date_calendar=coverage_calendar_for_instrument(instrument) == "XNYS"
+        ).timestamp()
         ref_idx = None
         for i, ts in enumerate(d1_data.timestamps):
             if ts >= period_start_ts:

@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     E2E_SEED_INSTRUMENTS: bool = False
     E2E_SEED_MARKET_DATA: bool = False
+    # Request pre/post-market (and overnight where the venue supports it) bars for
+    # US-equity intraday history from providers that expose the option.
+    US_EQUITY_INTRADAY_EXTENDED_HOURS: bool = True
     # Optional controlled dense-universe identities for the network-scale
     # workstation performance oracle. Disabled by default and never presented
     # as canonical provider data.

@@ -26,4 +26,12 @@
   --tc-control-height: 20px;
   --tc-radius: 0px;
   --tc-shadow: 0 3px 10px #000a;
+  /* Extended-hours chart shading: pre/post vs overnight. */
+  --tc-session-extended-bg: rgba(104, 182, 233, 0.07);
+  --tc-session-overnight-bg: rgba(150, 120, 220, 0.10);
+}
+
+:root[data-theme="light"] {
+  --tc-session-extended-bg: rgba(30, 110, 180, 0.08);
+  --tc-session-overnight-bg: rgba(100, 70, 180, 0.10);
 }

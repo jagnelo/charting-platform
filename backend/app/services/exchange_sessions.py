@@ -15,8 +15,10 @@ from app.models.market_data_foundation import (
     ExchangeCalendarException,
     ExchangeSessionRule,
 )
+from app.services.us_equity_sessions import EXTENDED_HOURS_MICS
 
 _XNYS_CALENDAR_CASH_EQUITY_MICS = frozenset({"XNYS", "ARCX", "XNAS", "BATS"})
+NEXT_BUSINESS_DAY_RULE = "next_business_day"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +31,14 @@ class SessionWindow:
     source: str
 
 
+def _attributed_trade_date(open_date: date) -> date:
+    """Next weekday after the local date an overnight session opens on."""
+    day = open_date + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
 async def resolve_session_window(
     db: AsyncSession,
     exchange_id: int,
@@ -36,6 +46,16 @@ async def resolve_session_window(
     *,
     session_code: str = "regular",
 ) -> SessionWindow | None:
+    """Resolve one session window from the versioned rules.
+
+    ``trade_date`` is the local calendar date the session OPENS on, which for
+    ``regular``/``pre``/``post`` is the trade date. An ``overnight`` rule
+    (``trade_date_rule == "next_business_day"``) opens the evening before its
+    trade date (Sunday 21:00 ET is Monday's overnight), so the returned
+    window's ``trade_date`` is the following business day and the holiday check
+    is made against that attributed date.
+    """
+
     exchange = await db.get(Exchange, exchange_id)
     if exchange is None or not exchange.timezone:
         return None
@@ -53,19 +73,24 @@ async def resolve_session_window(
         CalendarExceptionKind.CLOSED,
     }:
         return None
+    mic = (exchange.mic or "").upper()
+    is_us = (exchange.country_code or "").upper() == "US"
     uses_us_regular_calendar = (
-        (exchange.country_code or "").upper() == "US"
-        and (exchange.mic or "").upper() in _XNYS_CALENDAR_CASH_EQUITY_MICS
-        and session_code == "regular"
+        is_us and mic in _XNYS_CALENDAR_CASH_EQUITY_MICS and session_code == "regular"
     )
-    if uses_us_regular_calendar and exception is None:
+    uses_us_extended_calendar = (
+        is_us and mic in EXTENDED_HOURS_MICS and session_code in {"pre", "post", "overnight"}
+    )
+    has_xnys_early_close = False
+    if (uses_us_regular_calendar or uses_us_extended_calendar) and exception is None:
         from app.services.ohlcv_coverage import _xnys_early_closes, _xnys_holidays
 
-        if trade_date in _xnys_holidays(trade_date.year):
+        attributed = (
+            _attributed_trade_date(trade_date) if session_code == "overnight" else trade_date
+        )
+        if attributed in _xnys_holidays(attributed.year):
             return None
-        has_xnys_early_close = trade_date in _xnys_early_closes(trade_date.year)
-    else:
-        has_xnys_early_close = False
+        has_xnys_early_close = attributed in _xnys_early_closes(attributed.year)
     rule = (
         await db.execute(
             select(ExchangeSessionRule)
@@ -90,9 +115,13 @@ async def resolve_session_window(
         exception.closes_at
         if exception and exception.closes_at
         else time(13)
-        if has_xnys_early_close
+        if has_xnys_early_close and session_code == "regular"
+        else time(17)
+        if has_xnys_early_close and session_code == "post"
         else rule.closes_at
     )
+    if has_xnys_early_close and session_code == "post" and not (exception and exception.opens_at):
+        open_time = time(13)
     if open_time is None or close_time is None:
         return None
     zone = ZoneInfo(exchange.timezone)
@@ -102,7 +131,11 @@ async def resolve_session_window(
     return SessionWindow(
         exchange_id=exchange_id,
         session_code=session_code,
-        trade_date=trade_date,
+        trade_date=(
+            _attributed_trade_date(trade_date)
+            if rule.trade_date_rule == NEXT_BUSINESS_DAY_RULE
+            else trade_date
+        ),
         opens_at=opens.astimezone(UTC),
         closes_at=closes.astimezone(UTC),
         source="calendar_exception" if exception else "session_rule",

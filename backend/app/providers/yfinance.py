@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 import yfinance as yf
 
+from app.config import settings
 from app.models.instrument_event import EventTimeHint, InstrumentEventType
 from app.models.ohlcv import OHLCVBar, Timeframe
 from app.providers.base import (
@@ -371,6 +372,12 @@ class YFinanceProvider:
                 interval=yf_interval,
                 auto_adjust=adjusted,
                 actions=False,
+                # Daily bars stay regular-session OHLC; only intraday requests
+                # ask for extended-hours prints.
+                prepost=bool(
+                    settings.US_EQUITY_INTRADAY_EXTENDED_HOURS
+                    and timeframe not in {Timeframe.D1, Timeframe.W1, Timeframe.MN, Timeframe.Y1}
+                ),
             )
         except Exception as exc:
             logger.error(
