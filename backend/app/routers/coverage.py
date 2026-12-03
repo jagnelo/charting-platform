@@ -24,6 +24,7 @@ from app.services.ohlcv_coverage import (
     assess_observed_ohlcv_cadence,
     assess_ohlcv_coverage,
     bar_visible_through_clause,
+    instrument_coverage_calendar,
     reconcile_ohlcv_storage,
     summarize_ohlcv_lineage,
 )
@@ -86,7 +87,7 @@ async def instrument_ohlcv_coverage(
         end,
         mode=mode,
         freshness_seconds=86_400 if timeframe == Timeframe.D1 else None,
-        calendar="XNYS" if (instrument.currency or "").upper() == "USD" else None,
+        calendar=await instrument_coverage_calendar(db, instrument),
     )
     lineage = summarize_ohlcv_lineage(bars, adjusted=adjusted)
     observations = (

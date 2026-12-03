@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from typing import TypeVar
 
 from sqlalchemy import delete, func, select
@@ -21,6 +21,8 @@ from app.models.market_data_foundation import (
 )
 from app.models.ohlcv import OHLCVBar, Timeframe
 from app.models.provider_observation import DatasetStatus, InstrumentDatasetState
+from app.services.ohlcv_coverage import assess_ohlcv_coverage, instrument_coverage_calendar
+from app.services.us_equity_sessions import trade_date_for
 
 DERIVATION_METHOD = "d1_ohlcv_xnys_calendar_aggregation"
 _BarLike = TypeVar("_BarLike", bound=OHLCVBar)
@@ -172,14 +174,28 @@ async def _canonical_d1_factor_version(
     return versions.pop() if len(versions) == 1 else None
 
 
-def _period_key(ts: datetime, timeframe: Timeframe) -> tuple[int, int]:
+def _period_date(value: datetime, calendar: str | None) -> date:
+    """Calendar date a bar belongs to for W1/MN bucketing.
+
+    Crypto/FX (no calendar) keep the UTC date. For an XNYS-calendar equity the
+    trade date applies (20:00 ET roll), so a Sunday 21:00 ET bar belongs to
+    Monday and Monday's week. A bar labelled exactly at UTC midnight is a
+    canonical daily label already carrying its exchange date and is kept.
+    """
+    if calendar == "XNYS" and value.timetz() != time(0, tzinfo=UTC):
+        return trade_date_for(value)
+    return value.date()
+
+
+def _period_key(ts: datetime, timeframe: Timeframe, calendar: str | None = None) -> tuple[int, int]:
     value = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
     value = value.astimezone(UTC)
+    day = _period_date(value, calendar)
     if timeframe == Timeframe.W1:
-        iso = value.date().isocalendar()
+        iso = day.isocalendar()
         return (iso.year, iso.week)
     if timeframe == Timeframe.MN:
-        return (value.year, value.month)
+        return (day.year, day.month)
     raise ValueError(f"Unsupported derived timeframe: {timeframe.value}")
 
 
@@ -395,7 +411,9 @@ async def refresh_derived_timeframe_if_needed(
     return True
 
 
-def aggregate_d1_bars(bars: Iterable[_BarLike], timeframe: Timeframe) -> list[dict[str, object]]:
+def aggregate_d1_bars(
+    bars: Iterable[_BarLike], timeframe: Timeframe, *, calendar: str | None = None
+) -> list[dict[str, object]]:
     """Aggregate D1 bars into deterministic W1 or MN payloads.
 
     The first and last observed sessions define the output bounds.  Missing
@@ -406,7 +424,7 @@ def aggregate_d1_bars(bars: Iterable[_BarLike], timeframe: Timeframe) -> list[di
         raise ValueError("Only W1 and MN can be derived from D1 bars")
     groups: dict[tuple[int, int], list[_BarLike]] = defaultdict(list)
     for bar in bars:
-        groups[_period_key(bar.ts, timeframe)].append(bar)
+        groups[_period_key(bar.ts, timeframe, calendar)].append(bar)
 
     payloads: list[dict[str, object]] = []
     for members in groups.values():
@@ -440,7 +458,7 @@ def aggregate_d1_bars(bars: Iterable[_BarLike], timeframe: Timeframe) -> list[di
                 "source_bar_count": len(ordered),
                 "source_start": first_ts,
                 "source_end": last_ts,
-                "period_key": _period_key(ordered[0].ts, timeframe),
+                "period_key": _period_key(ordered[0].ts, timeframe, calendar),
             }
         )
     return sorted(payloads, key=lambda item: item["ts"])
@@ -603,7 +621,13 @@ async def materialize_derived_timeframes(
         if normalized_end is not None:
             delete_statement = delete_statement.where(OHLCVBar.ts <= normalized_end)
         await db.execute(delete_statement.execution_options(synchronize_session=False))
-        payloads = [payload for payload in aggregate_d1_bars(d1_bars, timeframe)]
+        source_instrument = await db.get(Instrument, instrument_id)
+        source_calendar = (
+            await instrument_coverage_calendar(db, source_instrument)
+            if source_instrument is not None
+            else None
+        )
+        payloads = list(aggregate_d1_bars(d1_bars, timeframe, calendar=source_calendar))
         now = datetime.now(UTC)
         effective_adjustment_basis = (
             adjustment_basis.value if hasattr(adjustment_basis, "value") else str(adjustment_basis)
@@ -790,7 +814,6 @@ async def materialize_derived_timeframes(
                 select_default_series_for_complete_range,
                 select_default_series_for_latest_contiguous_suffix,
             )
-            from app.services.ohlcv_coverage import assess_ohlcv_coverage
 
             await db.flush()
             current_derived = (
@@ -819,9 +842,11 @@ async def materialize_derived_timeframes(
                     timeframe,
                     start_at,
                     end_at,
-                    calendar="XNYS"
-                    if instrument is not None and (instrument.currency or "").upper() == "USD"
-                    else None,
+                    calendar=(
+                        await instrument_coverage_calendar(db, instrument)
+                        if instrument is not None
+                        else None
+                    ),
                 )
                 if coverage.status.value == "ready":
                     derived_series.is_canonical = True

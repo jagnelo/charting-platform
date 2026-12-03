@@ -784,6 +784,30 @@ async def _latest_completed_session_end(db, exchange_id: int, observed_at: datet
     return None
 
 
+async def _open_intraday_session_window(db, exchange_id: int, local_today, observed_at):
+    """Return the session window (any code) containing ``observed_at``, if any."""
+
+    from app.config import settings
+    from app.services.exchange_sessions import resolve_session_window
+
+    codes = (
+        ("overnight", "pre", "regular", "post")
+        if settings.US_EQUITY_INTRADAY_EXTENDED_HOURS
+        else ("regular",)
+    )
+    for code in codes:
+        open_dates = (
+            (local_today - timedelta(days=1), local_today)
+            if code == "overnight"
+            else (local_today,)
+        )
+        for open_date in open_dates:
+            window = await resolve_session_window(db, exchange_id, open_date, session_code=code)
+            if window is not None and window.opens_at <= observed_at < window.closes_at:
+                return window
+    return None
+
+
 async def _maintenance_history_end_at(
     db,
     *,
@@ -807,7 +831,6 @@ async def _maintenance_history_end_at(
     if not exchange_ids:
         return None
     from app.models.exchange import Exchange
-    from app.services.exchange_sessions import resolve_session_window
 
     cutoffs: list[datetime] = []
     for exchange_id in sorted(exchange_ids):
@@ -829,15 +852,21 @@ async def _maintenance_history_end_at(
             if publication_end_cache is not None:
                 publication_end_cache[cache_key] = None
             return None
-        session_today = await resolve_session_window(db, exchange_id, local_today)
         cutoff = None
         interval_seconds = TIMEFRAME_SECONDS.get(timeframe)
-        if (
-            interval_seconds is not None
-            and timeframe not in {Timeframe.D1, Timeframe.W1, Timeframe.MN}
-            and session_today is not None
-            and session_today.opens_at <= observed_at < session_today.closes_at
-        ):
+        session_today = None
+        if interval_seconds is not None and timeframe not in {
+            Timeframe.D1,
+            Timeframe.W1,
+            Timeframe.MN,
+        }:
+            # Intraday: the venue is "open" in the union of the day's session
+            # windows (overnight, pre, regular, post). Overnight rules key on
+            # their opening evening, so yesterday's evening is checked too.
+            session_today = await _open_intraday_session_window(
+                db, exchange_id, local_today, observed_at
+            )
+        if session_today is not None:
             elapsed = (observed_at - session_today.opens_at).total_seconds()
             completed_intervals = int(elapsed // interval_seconds)
             if completed_intervals > 0:

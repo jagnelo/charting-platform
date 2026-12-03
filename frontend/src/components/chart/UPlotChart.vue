@@ -36,6 +36,7 @@
 
       <!-- TradingView-style A (auto) + L (log) buttons on Y axis -->
       <div class="yaxis-btns">
+        <SessionHoursToggle v-model="intradaySessionMode" :available="sessionToggleVisible" />
         <button
           class="yaxis-btn"
           type="button"
@@ -243,6 +244,9 @@ import { optionsLevelsPlugin }    from '@/lib/uplot/plugins/options-levels'
 import { yAxisProjectionsPlugin }  from '@/lib/uplot/plugins/y-axis-projections'
 import type { ProjectionItem }     from '@/lib/uplot/plugins/y-axis-projections'
 import ResizeHandle          from '@/components/common/ResizeHandle.vue'
+import SessionHoursToggle    from '@/components/chart/SessionHoursToggle.vue'
+import { sessionShadingPlugin } from '@/lib/uplot/plugins/session-shading'
+import { fetchSessionsForRange, filterBarsBySessionMode, sessionToggleAvailable, isDailyOrHigherTimeframe, zonedParts, type SessionsData } from '@/lib/sessions'
 import { DrawingRenderer }   from '@/lib/drawings/renderer'
 import { estimatedBarStep as _estimatedBarStep, drawingTimeToBarIndex as _drawingTimeToBarIndex, barIndexToDrawingTime as _barIndexToDrawingTime } from '@/lib/drawings/coords'
 import type { MeasurementOverlay } from '@/lib/drawings/renderer'
@@ -346,6 +350,60 @@ const userSettingsStore  = useUserSettingsStore()
 const optionsExposureStore = useOptionsExposureStore()
 const workspaceStore = useWorkspaceStore()
 const effectiveChartType = computed(() => props.chartType ?? userSettingsStore.chartType)
+const intradaySessionMode = computed({
+  get: () => userSettingsStore.intradaySessionMode,
+  set: (mode) => { userSettingsStore.intradaySessionMode = mode },
+})
+// Session metadata (US equities 23/5). Fetched only for the intraday range being shown.
+const sessionsData = ref<SessionsData | null>(null)
+let sessionsLoadSeq = 0
+const isIntradayTimeframe = computed(() => !isDailyOrHigherTimeframe(chartStore.timeframe))
+const sessionToggleVisible = computed(() => sessionToggleAvailable(chartStore.timeframe, sessionsData.value))
+// Client-side display filter: the store's bars stay untouched; every chart index
+// (series, drawings, cursor, indicators) is derived from these display bars.
+const displayBars = computed<readonly OHLCVBar[]>(() => {
+  const data = sessionsData.value
+  if (!sessionToggleVisible.value || !data) return chartStore.bars
+  return filterBarsBySessionMode(chartStore.bars, intradaySessionMode.value, data.windows)
+})
+const sessionShadingSource = computed(() => {
+  const data = sessionsData.value
+  if (!sessionToggleVisible.value || !data || intradaySessionMode.value !== 'extended') return null
+  return { windows: data.windows, barTimesMs: displayBars.value.map(b => Date.parse(b.ts)) }
+})
+const exchangeTimezone = computed<string | null>(() => {
+  if (!isIntradayTimeframe.value) return null
+  const fromSessions = sessionsData.value?.timezone
+  if (fromSessions) return fromSessions
+  const listings = chartStore.instrument?.listings ?? []
+  const listing = listings.find(l => l.is_primary && l.exchange?.timezone) ?? listings.find(l => l.exchange?.timezone)
+  return listing?.exchange?.timezone ?? null
+})
+async function loadSessions() {
+  const seq = ++sessionsLoadSeq
+  const instrumentId = chartStore.instrument?.id
+  const bars = chartStore.bars
+  if (!instrumentId || !bars.length || !isIntradayTimeframe.value || chartStore.instrument?.symbol !== chartStore.symbol) {
+    sessionsData.value = null
+    return
+  }
+  const startMs = Date.parse(bars[0].ts)
+  const endMs = Date.parse(bars[bars.length - 1].ts)
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) { sessionsData.value = null; return }
+  try {
+    const data = await fetchSessionsForRange(instrumentId, startMs, endMs + 86_400_000)
+    if (seq === sessionsLoadSeq) sessionsData.value = data
+  } catch {
+    if (seq === sessionsLoadSeq) sessionsData.value = null
+  }
+}
+/** Wall-clock parts for axis/crosshair labels: exchange timezone when known, else the browser's. */
+function wallClock(tsSeconds: number): { year: number; month: number; day: number; hour: number; minute: number } {
+  const zoned = zonedParts(tsSeconds, exchangeTimezone.value)
+  if (zoned) return zoned
+  const d = new Date(tsSeconds * 1000)
+  return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate(), hour: d.getHours(), minute: d.getMinutes() }
+}
 type DatePointerMode = 'off' | 'on' | 'on_with_values'
 const DATE_POINTER_MODE_ORDER: readonly DatePointerMode[] = ['off', 'on', 'on_with_values']
 const localDatePointerMode = ref<DatePointerMode>('on_with_values')
@@ -572,11 +630,13 @@ const fmtVol = (v: number) => v >= 1e9 ? `${(v/1e9).toFixed(1)}B` : v >= 1e6 ? `
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 function formatDate(ts: number, tf: Timeframe): string {
-  const d = new Date(ts * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
-  const date = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
-  if (['D1','W1','MN'].includes(tf)) return date
-  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  if (['D1','W1','MN'].includes(tf)) {
+    const d = new Date(ts * 1000)
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
+  }
+  const w = wallClock(ts)
+  return `${w.year}-${pad(w.month+1)}-${pad(w.day)} ${pad(w.hour)}:${pad(w.minute)}`
 }
 
 function updateTooltip(u: uPlot, idx: number | null | undefined) {
@@ -597,7 +657,7 @@ function updateTooltip(u: uPlot, idx: number | null | undefined) {
   const v = d[5]?.[idx] ?? 0
   const prevClose = idx > 0 ? d[4]?.[idx - 1] ?? null : null
   const chg = prevClose != null && prevClose !== 0 ? ((c - prevClose) / prevClose) * 100 : null
-  const bar = chartStore.bars[idx]
+  const bar = displayBars.value[idx]
   tooltip.value = {
     hasData: true,
     date: formatDate(ts, chartStore.timeframe),
@@ -607,7 +667,7 @@ function updateTooltip(u: uPlot, idx: number | null | undefined) {
 }
 
 const chartAriaLabel = computed(() => summarizeOhlcvProvenance(
-  chartStore.bars,
+  displayBars.value,
   chartStore.timeframe,
   effectiveChartType.value,
 ))
@@ -761,7 +821,7 @@ function handleContextMenuKeydown(kind: 'price' | 'drawing', event: KeyboardEven
 }
 
 const barTimestamps = computed(() =>
-  chartStore.bars.map(b => new Date(b.ts).getTime() / 1000)
+  displayBars.value.map(b => new Date(b.ts).getTime() / 1000)
 )
 
 function barIndexToTime(idx: number): number | null {
@@ -871,9 +931,10 @@ function formatXAxisTicks(u: uPlot, ticks: (number | null)[]): string[] {
 
   for (let vi = 0; vi < valid.length; vi++) {
     const { idx, d } = valid[vi]
-    const year  = d.getFullYear()
-    const month = d.getMonth()
-    const day   = d.getDate()
+    const wc = intraday ? wallClock(d.getTime() / 1000) : null
+    const year  = wc ? wc.year : d.getFullYear()
+    const month = wc ? wc.month : d.getMonth()
+    const day   = wc ? wc.day : d.getDate()
     const mon   = MONTHS[month]
     const shortY = `'${String(year).slice(-2)}`
 
@@ -899,7 +960,7 @@ function formatXAxisTicks(u: uPlot, ticks: (number | null)[]): string[] {
       // else suppress — same day
     } else {
       // 'time' granularity — intraday
-      const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      const hhmm = `${pad(wc ? wc.hour : d.getHours())}:${pad(wc ? wc.minute : d.getMinutes())}`
       if (year !== prevYear) {
         label = `${mon} ${day}, ${shortY} ${hhmm}`
       } else if (month !== prevMonth || day !== prevDay) {
@@ -1643,13 +1704,13 @@ function computeAllIndicatorOutputs(
 
 // ── Build data ────────────────────────────────────────────────────────────────
 function buildData(): uPlot.AlignedData {
-  const barIdx = chartStore.bars.map((_, i) => i)
+  const barIdx = displayBars.value.map((_, i) => i)
   const ts = barTimestamps.value
-  const opens  = chartStore.bars.map(b => b.open)
-  const highs  = chartStore.bars.map(b => b.high)
-  const lows   = chartStore.bars.map(b => b.low)
-  const closes = chartStore.bars.map(b => b.close)
-  const vols   = chartStore.bars.map(b => b.volume ?? 0)
+  const opens  = displayBars.value.map(b => b.open)
+  const highs  = displayBars.value.map(b => b.high)
+  const lows   = displayBars.value.map(b => b.low)
+  const closes = displayBars.value.map(b => b.close)
+  const vols   = displayBars.value.map(b => b.volume ?? 0)
 
   // Build expanded flat list of main-pane series (multi-output indicators produce multiple entries)
   const expandedList = buildExpandedMainIndList()
@@ -2032,6 +2093,7 @@ async function rebuildChart(): Promise<boolean> {
   lastSeriesCount = series.length
 
   const plugins: uPlot.Plugin[] = [
+    sessionShadingPlugin(() => sessionShadingSource.value),
     alertLinesPlugin(
       () => overlaysEnabled.value
         ? visibleAlerts.value
@@ -2141,11 +2203,11 @@ async function rebuildChart(): Promise<boolean> {
         // Snap crosshair to nearest bar centre — guard against re-entrancy
         if (snapGuard) return
         if (u.cursor.idx != null && layoutStore.panelCount > 1 && !syncGuard && !linkedCursorProgrammatic) {
-          const ts = chartStore.bars[u.cursor.idx]?.ts
+          const ts = displayBars.value[u.cursor.idx]?.ts
           if (ts) layoutStore.setSyncedTs(ts, panelId)
         }
         if (u.cursor.idx != null && !syncGuard && !linkedCursorProgrammatic) {
-          const ts = chartStore.bars[u.cursor.idx]?.ts
+          const ts = displayBars.value[u.cursor.idx]?.ts
           if (ts && ts !== lastPublishedWorkspaceCursor) {
             // The workstation bus carries cursor positions across docked windows and
             // browser pop-outs. Grey charts stay deliberately isolated.
@@ -2182,7 +2244,7 @@ async function rebuildChart(): Promise<boolean> {
   }
 
   uplot = new uPlot(opts, buildData(), chartRef.value)
-  firstRenderedBarTs = chartStore.bars[0]?.ts ?? null
+  firstRenderedBarTs = displayBars.value[0]?.ts ?? null
   if (savedView?.xMin != null && savedView?.xMax != null) {
     restoreView(savedView)
     // Force an immediate, synchronous Y recompute against the restored X window.
@@ -2248,7 +2310,7 @@ function updateData() {
   // right by the number of new bars. Preserve the viewport by offsetting.
   const prevLen = (uplot.data[0] as number[]).length
   const newLen  = (newData[0] as number[]).length
-  const newFirstBarTs = chartStore.bars[0]?.ts ?? null
+  const newFirstBarTs = displayBars.value[0]?.ts ?? null
   const prepended = firstRenderedBarTs && newFirstBarTs !== firstRenderedBarTs
     ? Math.max(0, newLen - prevLen)
     : 0
@@ -2676,13 +2738,13 @@ function computeSubPaneOutputs(
 async function buildSubPanes(generation = initGeneration) {
   await nextTick()
   if (generation !== initGeneration) return
-  const x = chartStore.bars.map((_, i) => i)
+  const x = displayBars.value.map((_, i) => i)
   const ts = barTimestamps.value
   if (!x?.length) return
-  const highs  = chartStore.bars.map(b => b.high)
-  const lows   = chartStore.bars.map(b => b.low)
-  const closes = chartStore.bars.map(b => b.close)
-  const vols   = chartStore.bars.map(b => b.volume ?? 0)
+  const highs  = displayBars.value.map(b => b.high)
+  const lows   = displayBars.value.map(b => b.low)
+  const closes = displayBars.value.map(b => b.close)
+  const vols   = displayBars.value.map(b => b.volume ?? 0)
 
   for (const pane of subPanes.value) {
     if (generation !== initGeneration) return
@@ -2765,13 +2827,13 @@ async function buildSubPanes(generation = initGeneration) {
 }
 
 function updateSubPaneData() {
-  const x = chartStore.bars.map((_, i) => i)
+  const x = displayBars.value.map((_, i) => i)
   const ts = barTimestamps.value
   if (!x?.length) return
-  const highs  = chartStore.bars.map(b => b.high)
-  const lows   = chartStore.bars.map(b => b.low)
-  const closes = chartStore.bars.map(b => b.close)
-  const vols   = chartStore.bars.map(b => b.volume ?? 0)
+  const highs  = displayBars.value.map(b => b.high)
+  const lows   = displayBars.value.map(b => b.low)
+  const closes = displayBars.value.map(b => b.close)
+  const vols   = displayBars.value.map(b => b.volume ?? 0)
   for (const pane of subPanes.value) {
     const sp = subPlotsMap[pane.key]
     if (!sp) continue
@@ -3161,7 +3223,7 @@ function setupHitDetection(u: uPlot) {
         if (uplot !== u || !props.customDateSortSelecting) return
         const currentRect = over.getBoundingClientRect()
         const endPosition = u.posToVal(event.clientX - currentRect.left, 'x')
-        const range = customDateSortRangeFromChartPositions(chartStore.bars, startPosition, endPosition)
+        const range = customDateSortRangeFromChartPositions(displayBars.value, startPosition, endPosition)
         if (range) emit('custom-date-sort-range', range)
       }
       customDateSortPointerCleanup?.()
@@ -3673,7 +3735,14 @@ onUnmounted(() => {
   chartVisibilityObserver = null
 })
 
-watch(() => chartStore.bars, () => {
+watch(
+  () => [chartStore.instrument?.id, chartStore.symbol, chartStore.timeframe, chartStore.bars[0]?.ts,
+    (chartStore.bars[chartStore.bars.length - 1]?.ts ?? '').slice(0, 10), chartStore.bars.length > 0],
+  () => { void loadSessions() },
+  { immediate: true },
+)
+watch([intradaySessionMode, sessionsData], () => { uplot?.redraw() })
+watch(displayBars, () => {
   if (chartStore.isLoading) return
   if (uplot) updateData(); else void initChart()
   applyLinkedTimestamp(props.linkedTimestamp)
@@ -3796,7 +3865,7 @@ watch(showApproxVolumeProfile,    () => { initChart() })
 /** Move the cursor to the bar closest to the given ISO timestamp (cross-panel sync). */
 function jumpToTs(isoTs: string) {
   if (!uplot) return
-  const bars = chartStore.bars
+  const bars = displayBars.value
   if (!bars.length) return
   // Find last bar whose timestamp is <= target
   let idx = bars.findIndex(b => b.ts > isoTs)

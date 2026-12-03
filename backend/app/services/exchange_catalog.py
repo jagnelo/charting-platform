@@ -141,43 +141,90 @@ async def ensure_exchange(db: AsyncSession, value: str | None) -> Exchange | Non
 
 
 async def ensure_default_session_rules(db: AsyncSession, exchange: Exchange) -> None:
-    """Seed the versioned weekday regular session for a known US venue.
+    """Seed the versioned weekday session rules for a known US venue.
+
+    ``regular`` is seeded for every known venue (unchanged). Venues that run
+    the 04:00-20:00 extended day also get ``pre`` and ``post`` rules, and the
+    overnight-participating venues (Nasdaq, NYSE Arca, Cboe EDGX, MEMX, 24X) get
+    an ``overnight`` rule opening 21:00 ET Sunday-Thursday, crossing midnight
+    and attributed to the next business day, valid from 2026-12-06.
 
     Holidays and early closes are separate exception rows and must be supplied
     by a reviewed exchange-calendar source; this helper only establishes the
-    baseline rule needed for session-aware coverage calculations.
+    baseline rules needed for session-aware coverage calculations.
     """
 
-    valid_from = date(1970, 1, 1)
-    existing = (
-        (
-            await db.execute(
-                select(ExchangeSessionRule).where(
-                    ExchangeSessionRule.exchange_id == exchange.id,
-                    ExchangeSessionRule.session_code == "regular",
-                    ExchangeSessionRule.valid_from == valid_from,
+    from app.services.us_equity_sessions import (
+        EXTENDED_HOURS_MICS,
+        OVERNIGHT_CLOSE,
+        OVERNIGHT_FIRST_OPEN_DATE,
+        OVERNIGHT_MICS,
+        OVERNIGHT_OPEN,
+        POST_CLOSE,
+        PRE_OPEN,
+        REGULAR_CLOSE,
+        REGULAR_OPEN,
+    )
+
+    mic = (exchange.mic or "").upper()
+    epoch = date(1970, 1, 1)
+    provenance = {"source": "exchange_catalog_default", "review_required": True}
+    specs: list[tuple[str, tuple[int, ...], time, time, bool, date, str]] = [
+        ("regular", (0, 1, 2, 3, 4), time(9, 30), time(16, 0), False, epoch, "local_open_date"),
+    ]
+    if mic in EXTENDED_HOURS_MICS:
+        specs.append(
+            ("pre", (0, 1, 2, 3, 4), PRE_OPEN, REGULAR_OPEN, False, epoch, "local_open_date")
+        )
+        specs.append(
+            ("post", (0, 1, 2, 3, 4), REGULAR_CLOSE, POST_CLOSE, False, epoch, "local_open_date")
+        )
+    if mic in OVERNIGHT_MICS:
+        specs.append(
+            (
+                "overnight",
+                (6, 0, 1, 2, 3),
+                OVERNIGHT_OPEN,
+                OVERNIGHT_CLOSE,
+                True,
+                OVERNIGHT_FIRST_OPEN_DATE,
+                "next_business_day",
+            )
+        )
+    added = False
+    for code, weekdays, opens, closes, crosses, valid_from, trade_rule in specs:
+        existing = (
+            (
+                await db.execute(
+                    select(ExchangeSessionRule).where(
+                        ExchangeSessionRule.exchange_id == exchange.id,
+                        ExchangeSessionRule.session_code == code,
+                        ExchangeSessionRule.valid_from == valid_from,
+                    )
                 )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    weekdays = {row.weekday for row in existing}
-    for weekday in range(5):
-        if weekday in weekdays:
-            continue
-        db.add(
-            ExchangeSessionRule(
-                exchange_id=exchange.id,
-                session_code="regular",
-                weekday=weekday,
-                opens_at=time(9, 30),
-                closes_at=time(16, 0),
-                valid_from=valid_from,
-                provenance={"source": "exchange_catalog_default", "review_required": True},
+        present = {row.weekday for row in existing}
+        for weekday in weekdays:
+            if weekday in present:
+                continue
+            added = True
+            db.add(
+                ExchangeSessionRule(
+                    exchange_id=exchange.id,
+                    session_code=code,
+                    weekday=weekday,
+                    opens_at=opens,
+                    closes_at=closes,
+                    crosses_midnight=crosses,
+                    trade_date_rule=trade_rule,
+                    valid_from=valid_from,
+                    provenance=provenance,
+                )
             )
-        )
-    if len(weekdays) < 5:
+    if added:
         await db.flush()
 
 

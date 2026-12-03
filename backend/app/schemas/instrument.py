@@ -172,3 +172,18 @@ class InstrumentMembership(BaseModel):
 
     watchlists: list[dict] = []  # {id, name, is_managed}
     screeners: list[dict] = []  # {id, name, last_run_at, in_current_results}
+
+
+class InstrumentSessionWindowOut(BaseModel):
+    trade_date: date
+    session_code: str  # overnight | pre | regular | post
+    opens_at: str  # ISO-8601 UTC
+    closes_at: str  # ISO-8601 UTC
+
+
+class InstrumentSessionsOut(BaseModel):
+    """Exchange session windows for chart shading; empty for 24/7 and FX."""
+
+    timezone: str | None = None
+    calendar: str | None = None
+    sessions: list[InstrumentSessionWindowOut] = []

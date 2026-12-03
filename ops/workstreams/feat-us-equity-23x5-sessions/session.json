@@ -1,0 +1,94 @@
+{
+  "acceptance_criteria": [
+    {
+      "id": "AC1",
+      "text": "For XNAS/ARCX/EDGX/MEMX/24EQ a trade date on/after 2026-12-07 has overnight, pre, regular and post windows; Sunday 21:00 ET opens Monday's overnight; XNYS and other non-participants never have overnight; no overnight exists before the effective date or into a holiday trade date; early-close days end regular 13:00 and post 17:00; DST is correct in both directions."
+    },
+    {
+      "id": "AC2",
+      "text": "trade_date_for rolls at 20:00 ET and session_code_for classifies instants; resolve_session_window keeps regular behavior identical and accepts pre/post/overnight from seeded rules."
+    },
+    {
+      "id": "AC3",
+      "text": "Coverage expectations stay regular-session-only and D1 unchanged; extended-hours bars are never reported missing; USD crypto/FX instruments no longer get the XNYS calendar."
+    },
+    {
+      "id": "AC4",
+      "text": "D1/W1/MN bucketing and W1 period keys of XNYS-calendar instruments use the trade date; crypto/FX keep UTC; no existing test assertion is weakened."
+    },
+    {
+      "id": "AC5",
+      "text": "US_EQUITY_INTRADAY_EXTENDED_HOURS (default true) toggles yfinance prepost and IBKR outsideRth for intraday timeframes only; daily and coarser requests and alpaca.py are unchanged."
+    },
+    {
+      "id": "AC6",
+      "text": "GET /api/v1/instruments/{id}/sessions returns {timezone, calendar, sessions[]} with empty sessions and null calendar for crypto/FX, 401 unauthenticated, 404 unknown, and 422 beyond 120 days."
+    },
+    {
+      "id": "AC7",
+      "text": "Frontend shades sessions on intraday equity charts and exposes an extended-hours toggle persisted in user settings; frontend unit tests pass."
+    }
+  ],
+  "active_session_id": "fe617610-b01a-4993-85d3-c2dff93b8397",
+  "branch": "feat/us-equity-23x5-sessions",
+  "dirty_paths": [],
+  "docker": {
+    "accounting_complete": true,
+    "available": true,
+    "build_cache_bytes": null,
+    "container_count": 0,
+    "containers": [],
+    "known_bytes": 0,
+    "over_budget": false,
+    "projects": [
+      "charting-dev-feat-us-equity-23x5-sessions-725a5006",
+      "charting-stack-feat-us-equity-23x5-sessions-725a5006"
+    ],
+    "testcontainer_sessions": [],
+    "threshold_bytes": 5000000000,
+    "unattributed_shared_layers_excluded": true,
+    "unique_image_bytes": 0,
+    "unknown_components": [],
+    "volume_bytes": 0,
+    "volume_count": 0,
+    "worktree_id": "feat-us-equity-23x5-sessions-725a500605"
+  },
+  "goal_budget_policy": "unbounded_unless_human_authorized",
+  "goal_objective": "Advance feat/us-equity-23x5-sessions: Human 2026-12-03 Yes do all of this: US equity 23x5 session model, trade-date bucketing, provider extended-hours options, frontend session shading and toggle. Acceptance criteria: AC1: For XNAS/ARCX/EDGX/MEMX/24EQ a trade date on/after 2026-12-07 has overnight, pre, regular and post windows; Sunday 21:00 ET opens Monday's overnight; XNYS and other non-participants never have overnight; no overnight exists before the effective date or into a holiday trade date; early-close days end regular 13:00 and post 17:00; DST is correct in both directions.; AC2: trade_date_for rolls at 20:00 ET and session_code_for classifies instants; resolve_session_window keeps regular behavior identical and accepts pre/post/overnight from seeded rules.; AC3: Coverage expectations stay regular-session-only and D1 unchanged; extended-hours bars are never reported missing; USD crypto/FX instruments no longer get the XNYS calendar.; AC4: D1/W1/MN bucketing and W1 period keys of XNYS-calendar instruments use the trade date; crypto/FX keep UTC; no existing test assertion is weakened.; AC5: US_EQUITY_INTRADAY_EXTENDED_HOURS (default true) toggles yfinance prepost and IBKR outsideRth for intraday timeframes only; daily and coarser requests and alpaca.py are unchanged.; AC6: GET /api/v1/instruments/{id}/sessions returns {timezone, calendar, sessions[]} with empty sessions and null calendar for crypto/FX, 401 unauthenticated, 404 unknown, and 422 beyond 120 days.; AC7: Frontend shades sessions on intraday equity charts and exposes an extended-hours toggle persisted in user settings; frontend unit tests pass.. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree.",
+  "goal_request": {
+    "objective": "Advance feat/us-equity-23x5-sessions: Human 2026-12-03 Yes do all of this: US equity 23x5 session model, trade-date bucketing, provider extended-hours options, frontend session shading and toggle. Acceptance criteria: AC1: For XNAS/ARCX/EDGX/MEMX/24EQ a trade date on/after 2026-12-07 has overnight, pre, regular and post windows; Sunday 21:00 ET opens Monday's overnight; XNYS and other non-participants never have overnight; no overnight exists before the effective date or into a holiday trade date; early-close days end regular 13:00 and post 17:00; DST is correct in both directions.; AC2: trade_date_for rolls at 20:00 ET and session_code_for classifies instants; resolve_session_window keeps regular behavior identical and accepts pre/post/overnight from seeded rules.; AC3: Coverage expectations stay regular-session-only and D1 unchanged; extended-hours bars are never reported missing; USD crypto/FX instruments no longer get the XNYS calendar.; AC4: D1/W1/MN bucketing and W1 period keys of XNYS-calendar instruments use the trade date; crypto/FX keep UTC; no existing test assertion is weakened.; AC5: US_EQUITY_INTRADAY_EXTENDED_HOURS (default true) toggles yfinance prepost and IBKR outsideRth for intraday timeframes only; daily and coarser requests and alpaca.py are unchanged.; AC6: GET /api/v1/instruments/{id}/sessions returns {timezone, calendar, sessions[]} with empty sessions and null calendar for crypto/FX, 401 unauthenticated, 404 unknown, and 422 beyond 120 days.; AC7: Frontend shades sessions on intraday equity charts and exposes an extended-hours toggle persisted in user settings; frontend unit tests pass.. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree."
+  },
+  "goal_request_state": "planning_required",
+  "goal_state": "planning_required",
+  "head": "543aeeaeea87866646cababd013fde0807f67176",
+  "implementation_sha": "9af40199fa0fe6a175a07736a0fce4f72647dce7",
+  "local_validation_profile": "pending_agent_assessment",
+  "next_action": "run make agent-session-start",
+  "parent_branch": "staging",
+  "plan_hash": "f34879e7ae1ce5f736949e313396b9ffeb3c016a680bafb6e252256b83abf7f9",
+  "planning_required": true,
+  "planning_state": "draft",
+  "previous_session_ids": [],
+  "progress": {
+    "completed": [],
+    "current_blocker": "none",
+    "current_phase": "plan",
+    "total": 0
+  },
+  "remote": "b0414f51dcdb54c9763c0d0072407fa249fdf658",
+  "remote_sha": "b0414f51dcdb54c9763c0d0072407fa249fdf658",
+  "remote_synchronized": false,
+  "retained_docker_resources": [],
+  "schema": 2,
+  "session_id": "fe617610-b01a-4993-85d3-c2dff93b8397",
+  "validation_tier": "full_integration",
+  "workstream": "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions/ops/workstreams/feat-us-equity-23x5-sessions",
+  "workstream_files": [
+    "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions/ops/workstreams/feat-us-equity-23x5-sessions/plan.yaml",
+    "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions/ops/workstreams/feat-us-equity-23x5-sessions/handoff.md",
+    "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions/ops/workstreams/feat-us-equity-23x5-sessions/validation.jsonl",
+    "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions/ops/workstreams/feat-us-equity-23x5-sessions/session.json"
+  ],
+  "worktree": "/home/m920q/charting-platform/.ai/worktrees/feat-us-equity-23x5-sessions",
+  "worktree_id": "feat-us-equity-23x5-sessions-725a500605"
+}

@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { AuthSessionChangedError } from '@/lib/authSession'
 import { api, setQueuedApiRequestPriority, type ApiRequestPriority } from '@/lib/api'
 import type { ChartBarType } from '@/types'
+import { INTRADAY_SESSION_MODES, type IntradaySessionMode } from '@/lib/sessions'
 
 const VALID_BAR_TYPES: ChartBarType[] = ['hlc','candles','line','ohlc','heikin_ashi','area','baseline','renko','kagi','point_figure']
 
@@ -11,6 +12,7 @@ interface ChartSettings {
   showHighLowProjection?: boolean
   showApproxVolumeProfile?: boolean
   chartType?: ChartBarType
+  intradaySessionMode?: IntradaySessionMode
 }
 
 interface UserSettings {
@@ -26,6 +28,7 @@ export const useUserSettingsStore = defineStore('userSettings', () => {
   const showHighLowProjection = ref(false)
   const showApproxVolumeProfile = ref(false)
   const chartType = ref<ChartBarType>('candles')
+  const intradaySessionMode = ref<IntradaySessionMode>('regular')
   const followedSourceIds = ref<string[]>([])
   const pinnedSourceIds = ref<string[]>([])
   const loaded = ref(false)
@@ -61,6 +64,8 @@ export const useUserSettingsStore = defineStore('userSettings', () => {
       showApproxVolumeProfile.value = !!settings.chart?.showApproxVolumeProfile
       const saved = settings.chart?.chartType
       chartType.value = saved && VALID_BAR_TYPES.includes(saved) ? saved : 'candles'
+      const savedMode = settings.chart?.intradaySessionMode
+      intradaySessionMode.value = savedMode && INTRADAY_SESSION_MODES.includes(savedMode) ? savedMode : 'regular'
       followedSourceIds.value = sourceIds(settings.marketMap?.followedSourceIds)
       pinnedSourceIds.value = sourceIds(settings.marketMap?.pinnedSourceIds)
       loaded.value = true
@@ -83,6 +88,7 @@ export const useUserSettingsStore = defineStore('userSettings', () => {
           showHighLowProjection: showHighLowProjection.value,
           showApproxVolumeProfile: showApproxVolumeProfile.value,
           chartType: chartType.value,
+          intradaySessionMode: intradaySessionMode.value,
         },
         marketMap: {
           followedSourceIds: followedSourceIds.value,
@@ -113,7 +119,7 @@ export const useUserSettingsStore = defineStore('userSettings', () => {
     saveTimer = null
   }
 
-  watch([showCurrentPriceProjection, showHighLowProjection, showApproxVolumeProfile, chartType, followedSourceIds, pinnedSourceIds], () => {
+  watch([showCurrentPriceProjection, showHighLowProjection, showApproxVolumeProfile, chartType, intradaySessionMode, followedSourceIds, pinnedSourceIds], () => {
     if (!loaded.value) return
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => { saveSettings().catch(error => { if (!(error instanceof AuthSessionChangedError)) console.error(error) }) }, 350)
@@ -124,6 +130,7 @@ export const useUserSettingsStore = defineStore('userSettings', () => {
     showHighLowProjection,
     showApproxVolumeProfile,
     chartType,
+    intradaySessionMode,
     followedSourceIds,
     pinnedSourceIds,
     toggleFollowedSource,

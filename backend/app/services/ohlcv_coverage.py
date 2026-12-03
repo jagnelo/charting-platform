@@ -6,10 +6,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
-from functools import lru_cache
 from statistics import median
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import NoInspectionAvailable
@@ -17,6 +15,54 @@ from sqlalchemy.inspection import inspect as sa_inspect
 
 from app.models.ohlcv import TIMEFRAME_SECONDS, OHLCVBar, Timeframe
 from app.models.provider_observation import MarketBarObservation
+
+# The hand-rolled XNYS calendar lives in us_equity_sessions; names are re-exported
+# here because coverage code and tests import them from this module.
+from app.services.us_equity_sessions import (
+    _XNYS_AD_HOC_CLOSURES as _XNYS_AD_HOC_CLOSURES,
+)
+from app.services.us_equity_sessions import (
+    _XNYS_TZ as _XNYS_TZ,
+)
+from app.services.us_equity_sessions import (
+    _easter_sunday as _easter_sunday,
+)
+from app.services.us_equity_sessions import (
+    _first_weekday as _first_weekday,
+)
+from app.services.us_equity_sessions import (
+    _last_weekday as _last_weekday,
+)
+from app.services.us_equity_sessions import (
+    _nth_weekday as _nth_weekday,
+)
+from app.services.us_equity_sessions import (
+    _observed_fixed_holiday as _observed_fixed_holiday,
+)
+from app.services.us_equity_sessions import (
+    _observed_new_year as _observed_new_year,
+)
+from app.services.us_equity_sessions import (
+    _xnys_early_closes as _xnys_early_closes,
+)
+from app.services.us_equity_sessions import (
+    _xnys_early_closes_frozen as _xnys_early_closes_frozen,
+)
+from app.services.us_equity_sessions import (
+    _xnys_holidays as _xnys_holidays,
+)
+from app.services.us_equity_sessions import (
+    _xnys_holidays_frozen as _xnys_holidays_frozen,
+)
+from app.services.us_equity_sessions import (
+    _xnys_session_close_at as _xnys_session_close_at,
+)
+from app.services.us_equity_sessions import (
+    _xnys_session_days as _xnys_session_days,
+)
+from app.services.us_equity_sessions import (
+    _xnys_weekdays_in_year as _xnys_weekdays_in_year,
+)
 
 
 class CoverageStatus(StrEnum):
@@ -28,12 +74,7 @@ class CoverageStatus(StrEnum):
 
 CoverageMode = Literal["historical", "latest"]
 CalendarName = Literal["XNYS"]
-_XNYS_TZ = ZoneInfo("America/New_York")
 _SUPPORTED_US_CASH_EQUITY_MICS = frozenset({"XNYS", "ARCX", "XNAS", "BATS"})
-_XNYS_AD_HOC_CLOSURES = {
-    # NYSE closed on Jan 9, 2025 for the National Day of Mourning.
-    2025: {date(2025, 1, 9)},
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,6 +450,50 @@ def coverage_calendar_for_mics(mics: Iterable[str | None]) -> CalendarName | Non
     return "XNYS" if normalized <= _SUPPORTED_US_CASH_EQUITY_MICS else None
 
 
+_NON_EQUITY_ASSET_CLASSES = frozenset({"cryptocurrency", "currency"})
+
+
+async def instrument_coverage_calendar(db, instrument: object) -> CalendarName | None:
+    """Resolve the session calendar without treating every USD quote as XNYS.
+
+    Primary listings decide when they exist (a US cash-equity venue gives XNYS,
+    any other venue gives none). Without listing evidence the legacy USD
+    fallback is kept for equity-like instruments, but crypto and FX (24/7 or
+    interbank markets) never get the XNYS calendar.
+    """
+    from sqlalchemy import select
+
+    from app.models.asset_class import AssetClass, InstrumentType
+
+    calendar = coverage_calendar_for_instrument(instrument)
+    if calendar is not None:
+        return calendar
+    try:
+        loaded = "listings" not in sa_inspect(instrument).unloaded
+    except NoInspectionAvailable:
+        loaded = True
+    if loaded and any(
+        listing.is_primary and listing.is_active
+        for listing in (getattr(instrument, "listings", None) or [])
+    ):
+        return None
+    if (getattr(instrument, "currency", None) or "").upper() != "USD":
+        return None
+    type_id = getattr(instrument, "instrument_type_id", None)
+    if type_id is None:
+        return "XNYS"
+    asset_class = (
+        await db.execute(
+            select(AssetClass.name)
+            .join(InstrumentType, InstrumentType.asset_class_id == AssetClass.id)
+            .where(InstrumentType.id == type_id)
+        )
+    ).scalar_one_or_none()
+    if (asset_class or "").lower() in _NON_EQUITY_ASSET_CLASSES:
+        return None
+    return "XNYS"
+
+
 def bar_visible_through_clause(cutoff: datetime):
     """Keep derived coarse bars out of a cutoff until their source closes.
 
@@ -438,126 +523,6 @@ def bar_visible_through(bar: OHLCVBar, cutoff: datetime) -> bool:
     if bar.source_end is None:
         return False
     return _as_utc(bar.source_end) <= _as_utc(cutoff)
-
-
-def _observed_fixed_holiday(year: int, month: int, day: int) -> date:
-    holiday = date(year, month, day)
-    if holiday.weekday() == 5:  # Saturday -> Friday
-        return holiday - timedelta(days=1)
-    if holiday.weekday() == 6:  # Sunday -> Monday
-        return holiday + timedelta(days=1)
-    return holiday
-
-
-def _observed_new_year(year: int) -> date:
-    """NYSE does not observe a Saturday Jan 1 closure on the prior Friday."""
-
-    new_year = date(year, 1, 1)
-    return new_year + timedelta(days=1) if new_year.weekday() == 6 else new_year
-
-
-def _easter_sunday(year: int) -> date:
-    """Anonymous Gregorian computus, sufficient for Good Friday."""
-    century, remainder = divmod(year, 100)
-    moon = (
-        19 * (year % 19) + century - century // 4 - (century - (century + 8) // 25 + 1) // 3 + 15
-    ) % 30
-    weekday = (32 + 2 * (century % 4) + 2 * (remainder // 4) - moon - remainder % 4) % 7
-    adjustment = moon + weekday - 7 * ((year % 19 + 11 * moon + 22 * weekday) // 451) + 114
-    month, day = divmod(adjustment, 31)
-    return date(year, month, day + 1)
-
-
-def _first_weekday(year: int, month: int, weekday: int) -> date:
-    first = date(year, month, 1)
-    return first + timedelta(days=(weekday - first.weekday()) % 7)
-
-
-def _nth_weekday(year: int, month: int, weekday: int, occurrence: int) -> date:
-    return _first_weekday(year, month, weekday) + timedelta(days=7 * (occurrence - 1))
-
-
-def _last_weekday(year: int, month: int, weekday: int) -> date:
-    last = date(year, month + 1, 1) - timedelta(days=1) if month < 12 else date(year, 12, 31)
-    return last - timedelta(days=(last.weekday() - weekday) % 7)
-
-
-def _xnys_holidays(year: int) -> set[date]:
-    """Major XNYS full-day closures for a deterministic local daily calendar."""
-    return set(_xnys_holidays_frozen(year))
-
-
-@lru_cache(maxsize=256)
-def _xnys_holidays_frozen(year: int) -> frozenset[date]:
-    """Memoized per year; the holiday rules are pure functions of the year."""
-    holidays = {
-        _observed_new_year(year),
-        _nth_weekday(year, 1, 0, 3),  # Martin Luther King Jr. Day
-        _nth_weekday(year, 2, 0, 3),  # Presidents' Day
-        _last_weekday(year, 5, 0),  # Memorial Day
-        _observed_fixed_holiday(year, 7, 4),
-        _first_weekday(year, 9, 0),  # Labor Day
-        _nth_weekday(year, 11, 3, 4),  # Thanksgiving
-        _observed_fixed_holiday(year, 12, 25),
-        _easter_sunday(year) - timedelta(days=2),  # Good Friday
-    }
-    if year >= 2022:
-        holidays.add(_observed_fixed_holiday(year, 6, 19))  # Juneteenth
-    holidays.update(_XNYS_AD_HOC_CLOSURES.get(year, set()))
-    return frozenset(holidays)
-
-
-def _xnys_early_closes(year: int) -> set[date]:
-    """Recurring XNYS 13:00 ET regular-session closes."""
-
-    return set(_xnys_early_closes_frozen(year))
-
-
-@lru_cache(maxsize=256)
-def _xnys_early_closes_frozen(year: int) -> frozenset[date]:
-    holidays = _xnys_holidays_frozen(year)
-    thanksgiving = _nth_weekday(year, 11, 3, 4)
-    candidates = {
-        thanksgiving + timedelta(days=1),
-        date(year, 12, 24),
-        date(year, 7, 3),
-    }
-    return frozenset(
-        candidate
-        for candidate in candidates
-        if candidate.weekday() < 5 and candidate not in holidays
-    )
-
-
-def _xnys_session_close_at(session: date) -> datetime:
-    close = time(13) if session in _xnys_early_closes(session.year) else time(16)
-    return datetime.combine(session, close, tzinfo=_XNYS_TZ).astimezone(UTC)
-
-
-@lru_cache(maxsize=256)
-def _xnys_weekdays_in_year(year: int) -> frozenset[date]:
-    """Every Monday-to-Friday date of one year, memoized."""
-    day = date(year, 1, 1)
-    weekdays: set[date] = set()
-    while day.year == year:
-        if day.weekday() < 5:
-            weekdays.add(day)
-        day += timedelta(days=1)
-    return frozenset(weekdays)
-
-
-def _xnys_session_days(start: date, end: date) -> set[date]:
-    # Holidays from every year in range apply, exactly as before; only the
-    # per-year weekday and holiday sets are now memoized.
-    holidays: set[date] = set()
-    for year in range(start.year, end.year + 1):
-        holidays.update(_xnys_holidays_frozen(year))
-    sessions: set[date] = set()
-    for year in range(start.year, end.year + 1):
-        for day in _xnys_weekdays_in_year(year):
-            if start <= day <= end and day not in holidays:
-                sessions.add(day)
-    return sessions
 
 
 def _calendar_missing_slices(

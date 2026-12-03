@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from app.auth.dependencies import get_current_user
 from app.config import settings
 from app.database import AsyncSessionLocal, get_db
+from app.lib.time_utils import wire_datetime
 from app.models.asset_class import AssetClass, InstrumentType
 from app.models.data_source import DataSource
 from app.models.etf_holdings import ETFHolding, ETFHoldingsRawArtifact, ETFHoldingsSnapshot
@@ -41,7 +42,13 @@ from app.models.watchlist import Watchlist, WatchlistItem
 from app.providers import ensure_data_source
 from app.providers.base import InstrumentProfile
 from app.providers.errors import ProviderNotConfiguredError, ProviderResponseError
-from app.schemas.instrument import InstrumentMembership, InstrumentOut, InstrumentSearchResult
+from app.schemas.instrument import (
+    InstrumentMembership,
+    InstrumentOut,
+    InstrumentSearchResult,
+    InstrumentSessionsOut,
+    InstrumentSessionWindowOut,
+)
 from app.schemas.instrument_acquisition import (
     HistoryAcquisitionRequest,
     HistoryAcquisitionResponse,
@@ -92,7 +99,11 @@ from app.services.market_data_identity import (
     instrument_asset_class_name,
     make_domain_key,
 )
-from app.services.ohlcv_coverage import assess_ohlcv_coverage, missing_range_slices
+from app.services.ohlcv_coverage import (
+    assess_ohlcv_coverage,
+    instrument_coverage_calendar,
+    missing_range_slices,
+)
 from app.services.provider_quota_coordinator import (
     ProviderQuotaAdmissionError,
     ProviderQuotaCoordinatorError,
@@ -109,6 +120,7 @@ from app.services.provider_runtime import (
     provider_history_bound_start,
     resolve_provider_chain,
 )
+from app.services.us_equity_sessions import EXTENDED_HOURS_MICS, session_windows_between
 
 logger = logging.getLogger(__name__)
 
@@ -2944,6 +2956,69 @@ async def get_instrument_membership(
         )
 
     return InstrumentMembership(watchlists=watchlists, screeners=screeners)
+
+
+MAX_SESSIONS_RANGE_DAYS = 120
+
+
+@router.get("/{instrument_id}/sessions", response_model=InstrumentSessionsOut)
+async def get_instrument_sessions(
+    instrument_id: int,
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Exchange session windows (overnight/pre/regular/post) overlapping a range.
+
+    US cash equities return their venue windows in America/New_York; 24/7
+    instruments (crypto) and FX return no sessions and a null calendar.
+    """
+    start = start if start.tzinfo is not None else start.replace(tzinfo=UTC)
+    end = end if end.tzinfo is not None else end.replace(tzinfo=UTC)
+    start, end = start.astimezone(UTC), end.astimezone(UTC)
+    if end < start:
+        raise HTTPException(
+            422, detail={"code": "invalid_sessions_range", "message": "end must not precede start"}
+        )
+    if end - start > timedelta(days=MAX_SESSIONS_RANGE_DAYS):
+        raise HTTPException(
+            422,
+            detail={
+                "code": "sessions_range_too_large",
+                "message": f"range is capped at {MAX_SESSIONS_RANGE_DAYS} days",
+            },
+        )
+    instrument = await db.get(Instrument, instrument_id)
+    if instrument is None:
+        raise HTTPException(404, detail={"code": "instrument_not_found"})
+
+    primary_mics = {
+        normalize_exchange_mic(getattr(listing.exchange, "mic", None))
+        for listing in instrument.listings or []
+        if listing.is_primary and listing.is_active and listing.exchange is not None
+    }
+    primary_mics.discard(None)
+    if primary_mics and primary_mics <= EXTENDED_HOURS_MICS:
+        mics: set[str] = set(primary_mics)
+    elif not primary_mics and await instrument_coverage_calendar(db, instrument) == "XNYS":
+        mics = {"XNYS"}  # no venue evidence: US equity-like USD instrument
+    else:
+        return InstrumentSessionsOut()
+    windows = session_windows_between(mics, start, end)
+    return InstrumentSessionsOut(
+        timezone="America/New_York",
+        calendar="XNYS",
+        sessions=[
+            InstrumentSessionWindowOut(
+                trade_date=window.trade_date,
+                session_code=window.session_code,
+                opens_at=wire_datetime(window.opens_at) or "",
+                closes_at=wire_datetime(window.closes_at) or "",
+            )
+            for window in windows
+        ],
+    )
 
 
 @router.get("/{symbol:path}/data-coverage")

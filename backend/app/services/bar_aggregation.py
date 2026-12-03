@@ -8,10 +8,17 @@ from decimal import Decimal
 from typing import Any
 
 from app.models.ohlcv import TIMEFRAME_SECONDS, Timeframe
+from app.services.us_equity_sessions import trade_date_for
 
 
-def _bucket_timestamp(ts: datetime, target: Timeframe) -> datetime:
+def _bucket_timestamp(ts: datetime, target: Timeframe, calendar: str | None = None) -> datetime:
     value = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
+    if calendar == "XNYS" and target in {Timeframe.D1, Timeframe.W1, Timeframe.MN, Timeframe.Y1}:
+        # Equities bucket by trade date (20:00 ET roll): a Sunday 21:00 ET
+        # overnight bar belongs to Monday and Monday's week. Labels stay at
+        # UTC midnight of that trade date, the canonical D1 label.
+        day = trade_date_for(value)
+        value = datetime(day.year, day.month, day.day, tzinfo=UTC)
     if target in {Timeframe.D1, Timeframe.W1, Timeframe.MN, Timeframe.Y1}:
         if target == Timeframe.D1:
             return value.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -26,12 +33,18 @@ def _bucket_timestamp(ts: datetime, target: Timeframe) -> datetime:
     return datetime.fromtimestamp(epoch - (epoch % seconds), tz=UTC)
 
 
-def aggregate_bars(bars: list[Any], target: Timeframe) -> list[dict[str, Any]]:
+def aggregate_bars(
+    bars: list[Any], target: Timeframe, *, calendar: str | None = None
+) -> list[dict[str, Any]]:
     """Roll up bars without manufacturing missing buckets.
 
     The function only emits buckets containing input observations.  Callers
     must use exchange-session coverage to decide whether a daily bucket is
     complete; this avoids silently fabricating D1 bars from partial data.
+
+    Buckets are keyed by ``bar.session`` so regular-session OHLC is never mixed
+    with extended/overnight bars. With ``calendar="XNYS"`` D1/W1/MN/Y1 buckets
+    use the trade date; crypto/FX (no calendar) keep UTC.
     """
 
     if not bars:
@@ -39,7 +52,7 @@ def aggregate_bars(bars: list[Any], target: Timeframe) -> list[dict[str, Any]]:
     grouped: dict[tuple[datetime, str], list[Any]] = defaultdict(list)
     for bar in sorted(bars, key=lambda item: item.ts):
         grouped[
-            (_bucket_timestamp(bar.ts, target), str(getattr(bar, "session", "regular")))
+            (_bucket_timestamp(bar.ts, target, calendar), str(getattr(bar, "session", "regular")))
         ].append(bar)
 
     result: list[dict[str, Any]] = []
