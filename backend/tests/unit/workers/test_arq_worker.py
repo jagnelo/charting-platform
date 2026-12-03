@@ -1337,3 +1337,17 @@ def test_bar_observation_retention_cron_is_registered_by_default():
     assert len(jobs) == 1
     assert jobs[0].minute == {26, 56}
     assert arq_worker.scheduled_bar_observation_retention in arq_worker.WorkerSettings.functions
+
+
+def test_alpaca_sip_d1_backfill_cron_is_registered_clear_of_other_minutes():
+    from app.workers import arq_worker
+
+    jobs = [
+        job
+        for job in arq_worker.WorkerSettings.cron_jobs
+        if job.coroutine is arq_worker.scheduled_alpaca_sip_d1_backfill
+    ]
+
+    assert len(jobs) == 1
+    assert jobs[0].minute == {17, 47}
+    assert arq_worker.scheduled_alpaca_sip_d1_backfill in arq_worker.WorkerSettings.functions

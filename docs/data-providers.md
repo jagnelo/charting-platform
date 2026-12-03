@@ -2395,7 +2395,7 @@ All provider settings go in `.env.dev` (development) or equivalent environment f
 # Alpaca Markets
 ALPACA_API_KEY=your_alpaca_key_id
 ALPACA_SECRET_KEY=your_alpaca_secret
-ALPACA_DATA_FEED=iex          # iex (free) | sip (paid consolidated feed)
+ALPACA_DATA_FEED=sip          # sip (default, delayed 15 min on free tier) | iex (opt-out)
 ALPACA_TRADING_BASE_URL=https://paper-api.alpaca.markets/v2  # live keys: https://api.alpaca.markets/v2
 ALPACA_CORPORATE_ACTIONS_MAX_PAGES=0 # compatibility only; every continuation is persisted and resumed until complete
 MASSIVE_CORPORATE_ACTIONS_MAX_PAGES=0 # legacy compatibility setting; provider pagination is always followed to completion

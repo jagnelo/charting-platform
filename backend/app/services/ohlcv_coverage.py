@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
@@ -349,6 +349,26 @@ def observed_daily_session_bounds(
     return normalized_start, normalized_end
 
 
+_D1_SESSION_LABEL_HOUR = 20  # NY hour at which the trade date rolls (23/5 trading)
+
+
+def normalize_d1_trade_date_ts(ts: datetime) -> datetime:
+    """Return the NY-midnight trade-date label for a daily bar timestamp.
+
+    With 23/5 US equity trading the session starts at 21:00 ET the evening
+    before its trade date, and some providers label the daily bar with that
+    session start. A label at or after 20:00 America/New_York belongs to the
+    NEXT calendar date, so it is re-labelled to that date's NY midnight.
+    Labels between 00:00 and 19:59 NY are returned unchanged.
+    """
+
+    local = _as_utc(ts).astimezone(_XNYS_TZ)
+    if local.hour < _D1_SESSION_LABEL_HOUR:
+        return ts
+    trade_date = local.date() + timedelta(days=1)
+    return datetime.combine(trade_date, time(0), tzinfo=_XNYS_TZ).astimezone(UTC)
+
+
 def coverage_calendar_for_instrument(instrument: object) -> CalendarName | None:
     """Return the supported US cash-equity calendar from the primary listings.
 
@@ -356,7 +376,6 @@ def coverage_calendar_for_instrument(instrument: object) -> CalendarName | None:
     session calendar. Ambiguous, inactive, non-primary, and unknown listings
     retain conservative coverage behavior.
     """
-    from app.services.exchange_catalog import normalize_exchange_mic
 
     try:
         state = sa_inspect(instrument)
@@ -375,11 +394,19 @@ def coverage_calendar_for_instrument(instrument: object) -> CalendarName | None:
     # ambiguous for the session calendar when every one of them is a US cash
     # equity venue: they all trade the XNYS session. Any other venue among them
     # keeps the conservative behavior.
-    mics = {
-        normalize_exchange_mic(getattr(getattr(listing, "exchange", None), "mic", None))
-        for listing in primary
-    }
-    return "XNYS" if mics <= _SUPPORTED_US_CASH_EQUITY_MICS else None
+    return coverage_calendar_for_mics(
+        getattr(getattr(listing, "exchange", None), "mic", None) for listing in primary
+    )
+
+
+def coverage_calendar_for_mics(mics: Iterable[str | None]) -> CalendarName | None:
+    """XNYS when every primary-listing MIC is a US cash-equity venue."""
+    from app.services.exchange_catalog import normalize_exchange_mic
+
+    normalized = {normalize_exchange_mic(mic) for mic in mics}
+    if not normalized:
+        return None
+    return "XNYS" if normalized <= _SUPPORTED_US_CASH_EQUITY_MICS else None
 
 
 def bar_visible_through_clause(cutoff: datetime):

@@ -579,7 +579,7 @@ def test_live_workflow_is_branch_scoped_environment_isolated_and_maps_each_secre
         "ALPACA_TRADING_BASE_URL: ${{ vars.ALPACA_TRADING_BASE_URL || 'https://paper-api.alpaca.markets/v2' }}"
         in workflow
     )
-    assert "ALPACA_DATA_FEED: ${{ vars.ALPACA_DATA_FEED || 'iex' }}" in workflow
+    assert "ALPACA_DATA_FEED: ${{ vars.ALPACA_DATA_FEED || 'sip' }}" in workflow
     assert (
         "ALPACA_CORPORATE_ACTIONS_MAX_PAGES: ${{ vars.ALPACA_CORPORATE_ACTIONS_MAX_PAGES || '0' }}"
         in workflow

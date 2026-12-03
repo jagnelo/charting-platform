@@ -19,13 +19,17 @@ from typing import Any, TypeVar
 import numpy as np
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import NoInspectionAvailable
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.inspection import inspect as sa_inspect
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.config import settings
 from app.models.data_source import DataSource
+from app.models.exchange import Exchange
 from app.models.instrument import Instrument
+from app.models.listing import InstrumentListing
 from app.models.market_data_foundation import AdjustmentBasis, MarketSeries, MarketSeriesDefault
 from app.models.ohlcv import TIMEFRAME_SECONDS, OHLCVBar, Timeframe
 from app.models.provider_observation import (
@@ -105,7 +109,9 @@ from app.services.negative_memo import shared_memo_known, shared_memo_remember
 from app.services.ohlcv_coverage import (
     assess_ohlcv_coverage,
     coverage_calendar_for_instrument,
+    coverage_calendar_for_mics,
     missing_range_slices,
+    normalize_d1_trade_date_ts,
 )
 from app.services.provider_observations import (
     store_latest_price_snapshot,
@@ -290,6 +296,82 @@ def _seeded_market_data() -> bool:
 def _coverage_calendar(instrument: Instrument) -> str | None:
     """Use XNYS only when the instrument has a recognized US equity MIC."""
     return coverage_calendar_for_instrument(instrument)
+
+
+async def _resolve_coverage_calendar(db: AsyncSession, instrument: Instrument) -> str | None:
+    """Coverage calendar without ever lazy-loading ``instrument.listings``.
+
+    Uses the loaded listings when present, otherwise one SELECT of the MICs of
+    the instrument's active primary listings (same rule on both paths).
+    """
+
+    try:
+        state = sa_inspect(instrument)
+    except NoInspectionAvailable:
+        return _coverage_calendar(instrument)
+    if "listings" not in state.unloaded:
+        return _coverage_calendar(instrument)
+    instrument_id = getattr(instrument, "id", None)
+    if instrument_id is None:
+        return None
+    mics = (
+        (
+            await db.execute(
+                select(Exchange.mic)
+                .join(InstrumentListing, InstrumentListing.exchange_id == Exchange.id)
+                .where(
+                    InstrumentListing.instrument_id == instrument_id,
+                    InstrumentListing.is_primary.is_(True),
+                    InstrumentListing.is_active.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return coverage_calendar_for_mics(mics)
+
+
+def normalize_d1_trade_dates(
+    instrument: Instrument,
+    bars: list[OHLCVBar],
+    *,
+    provider_name: str | None = None,
+    calendar: str | None = None,
+) -> int:
+    """Re-label session-start D1 timestamps to the NY-midnight trade date.
+
+    Single ingestion guard for daily bars of XNYS-family instruments: a label at
+    or after 20:00 America/New_York (a 23/5 session start such as Sunday 21:00 ET)
+    becomes the next calendar date's NY midnight. Labels 00:00-19:59 NY are not
+    touched. Logs one warning per batch. Returns the number of re-labelled bars.
+    """
+
+    d1_bars = [bar for bar in bars if bar.timeframe == Timeframe.D1]
+    calendar = calendar or _coverage_calendar(instrument)
+    if not d1_bars or calendar != "XNYS":
+        return 0
+    changed = 0
+    first: tuple[datetime, datetime] | None = None
+    for bar in d1_bars:
+        normalized = normalize_d1_trade_date_ts(bar.ts)
+        if normalized == bar.ts:
+            continue
+        if first is None:
+            first = (bar.ts, normalized)
+        bar.ts = normalized
+        changed += 1
+    if changed:
+        logger.warning(
+            "Re-labelled %d session-start D1 bar(s) to the trade date for %s via %s "
+            "(first %s -> %s)",
+            changed,
+            instrument.symbol,
+            provider_name or "unknown provider",
+            first[0].isoformat() if first else None,
+            first[1].isoformat() if first else None,
+        )
+    return changed
 
 
 async def _get_or_create_datasource(db: AsyncSession) -> DataSource:
@@ -872,6 +954,13 @@ async def persist_price_history_bars(
 ) -> None:
     if not bars:
         return
+    if any(bar.timeframe == Timeframe.D1 for bar in bars):
+        normalize_d1_trade_dates(
+            instrument,
+            bars,
+            provider_name=provider_symbol,
+            calendar=await _resolve_coverage_calendar(db, instrument),
+        )
     await _record_bar_observations(
         db,
         bars,
@@ -1632,6 +1721,13 @@ async def _attach_provider_series(
         bar.data_source_id = execution.data_source.id
     if not bars:
         return bars
+    if any(bar.timeframe == Timeframe.D1 for bar in bars):
+        normalize_d1_trade_dates(
+            instrument,
+            bars,
+            provider_name=execution.provider_name,
+            calendar=await _resolve_coverage_calendar(db, instrument),
+        )
 
     grouped: dict[tuple[str, AdjustmentBasis, str, str], list[OHLCVBar]] = {}
     for bar in bars:
@@ -1645,6 +1741,11 @@ async def _attach_provider_series(
         session_code = str(bar.session or "regular").strip() or "regular"
         adjustment_version = str(bar.adjustment_version or "legacy")
         feed_scope = str((bar.provenance or {}).get("feed") or "provider_native")
+        if execution.provider_name == "alpaca" and feed_scope == "sip":
+            # SIP and IEX bars are one Alpaca stock series (same scope_key) so a
+            # SIP re-fetch upserts over stored IEX rows instead of duplicating
+            # them. The real feed stays in each bar's provenance.
+            feed_scope = "iex"
         grouped.setdefault(
             (session_code, adjustment_basis, adjustment_version, feed_scope), []
         ).append(bar)

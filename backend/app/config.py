@@ -3213,7 +3213,19 @@ class Settings(BaseSettings):
     ALPACA_PERSISTENT_STORAGE_AUTHORITY_SCOPE: str = ""
     ALPACA_PERSISTENT_STORAGE_REVIEWED_AT: datetime | None = None
     ALPACA_PERSISTENT_STORAGE_EXPIRES_AT: datetime | None = None
-    ALPACA_DATA_FEED: str = "iex"  # "iex" (free) or "sip" (paid consolidated)
+    # Historical bars: "sip" (consolidated; the free tier serves it when the
+    # requested range ends at least ALPACA_SIP_DELAY_SECONDS ago) or "iex"
+    # (opt-out, ~1/30 of consolidated volume).
+    ALPACA_DATA_FEED: str = "sip"
+    # Free-tier SIP embargo; a 60s safety margin is added by the adapter.
+    ALPACA_SIP_DELAY_SECONDS: int = 900
+    # Latest/snapshot endpoints and the SIP-delay tail stay on IEX on the free
+    # tier; set to "sip" only with a paid real-time subscription.
+    ALPACA_REALTIME_FEED: str = "iex"
+    # One-off re-fetch of stored Alpaca D1 history via SIP (IEX-volume bars).
+    ALPACA_SIP_D1_BACKFILL_ENABLED: bool = True
+    ALPACA_SIP_D1_BACKFILL_BATCH_SIZE: int = 25
+    ALPACA_SIP_D1_BACKFILL_MAX_SECONDS: float = 240.0
     # Optional plan-change overrides. The current Basic Trading API contract
     # is source-backed in the checked-in provider seed and is admitted from
     # the native response headers; these settings are only needed when an

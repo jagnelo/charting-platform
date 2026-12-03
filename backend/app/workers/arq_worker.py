@@ -389,6 +389,13 @@ async def scheduled_bar_observation_retention(ctx: dict):
     return await prune_bar_observations_task(ctx)
 
 
+async def scheduled_alpaca_sip_d1_backfill(ctx: dict):
+    """Bounded, resumable one-pass SIP re-fetch of stored Alpaca D1 history."""
+    from app.tasks.instrument_dedup_tasks import backfill_alpaca_sip_d1_task
+
+    return await backfill_alpaca_sip_d1_task(ctx)
+
+
 async def scheduled_daily_id_bootstrap(ctx: dict):
     if not settings.INSTRUMENT_SYNC_SCHEDULE_ENABLED:
         logger.info("Instrument sync schedule disabled; skipping stable ID bootstrap")
@@ -721,6 +728,7 @@ class WorkerSettings:
         scheduled_instrument_duplicate_merge,
         scheduled_refresh_tracking_retention,
         scheduled_bar_observation_retention,
+        scheduled_alpaca_sip_d1_backfill,
         scheduled_daily_history_refresh,
         scheduled_refresh_queue_process,
         scheduled_etf_holdings_refresh,
@@ -845,6 +853,15 @@ class WorkerSettings:
                 scheduled_bar_observation_retention,
                 minute={26, 56},
                 timeout=max(60, int(settings.MARKET_BAR_OBSERVATION_RETENTION_MAX_SECONDS) + 120),
+            ),
+        )
+    if settings.ALPACA_SIP_D1_BACKFILL_ENABLED:
+        # :17/:47 are clear of every other minute-level cron.
+        cron_jobs += (
+            cron(
+                scheduled_alpaca_sip_d1_backfill,
+                minute={17, 47},
+                timeout=max(60, int(settings.ALPACA_SIP_D1_BACKFILL_MAX_SECONDS) + 180),
             ),
         )
     if settings.OPTIONS_REFRESH_ENABLED:
