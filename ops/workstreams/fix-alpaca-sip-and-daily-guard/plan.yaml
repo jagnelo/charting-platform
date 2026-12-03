@@ -5,13 +5,24 @@ parent_branch: staging
 parent_sha: 9af40199fa0fe6a175a07736a0fce4f72647dce7
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Human 2026-12-03 Yes do all of this: pre-23x5 daily-bar date guard and free Alpaca SIP history switch"
-planning_state: draft
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-03 the human asked for this
+  topic (Yes, do all of this (23/5 readiness)). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Alpaca stock history uses free SIP (consolidated) data older than 16 minutes with an IEX tail; a
+  one-pass SIP D1 backfill cron upgrades stored IEX daily history; D1 bars of US-equity instruments
+  labelled at or after 20:00 ET are re-labelled to the next trade date ahead of 23/5 trading. Requires
+  integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: full_stack_browser
+local_validation_reason: >-
+  Backend provider/cron change plus compose and workflow env defaults; targeted unit tests ran locally,
+  and exact-source CI plus the staging exhaustive gate run the full suites (no local stack, per the human
+  2026-12-03 instruction to avoid long local runs).
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Human 2026-12-03 Yes do all of this: pre-23x5 daily-bar date guard and free Alpaca SIP history switch"
@@ -58,11 +69,12 @@ branch_tests_reason: Backend-only change; the provider is exercised with mocked 
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "Backfill loop has no DB-backed test; verified post-deploy via worker logs and quota usage."
+progress: 
+  completed: [AC1, AC2, AC3, AC4, AC5]
+  total: 5
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "integrate, then deploy before 2026-12-06 21:00 ET with human approval"

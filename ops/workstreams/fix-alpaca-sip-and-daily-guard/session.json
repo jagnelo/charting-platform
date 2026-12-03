@@ -1,20 +1,86 @@
 {
-  "schema": 2,
+  "acceptance_criteria": [
+    {
+      "id": "AC1",
+      "text": "Historical Alpaca stock requests use feed=sip when the range ends outside the delay window, feed=iex when the range lies entirely inside it or when Alpaca answers 403 about recent SIP data, and an IEX tail for ranges crossing it; ALPACA_DATA_FEED=iex never requests SIP."
+    },
+    {
+      "id": "AC2",
+      "text": "Latest-price and account-usage probe requests use ALPACA_REALTIME_FEED (default iex); each bar's provenance records the feed used; request-count estimators reserve the extra tail request."
+    },
+    {
+      "id": "AC3",
+      "text": "The SIP D1 backfill cron is kill-switched, resumable through a Redis cursor, bounded by batch size and max seconds, stops permanently after one full pass via a done marker, and fetches only through the provider runtime and quota path with the normal upsert."
+    },
+    {
+      "id": "AC4",
+      "text": "D1 bars of XNYS-family instruments labelled at or after 20:00 America/New_York are re-labelled to the next date's NY midnight (including a Sunday 21:00 ET label to Monday and DST boundaries); labels from 00:00 to 19:59 are untouched; one warning is logged per batch."
+    },
+    {
+      "id": "AC5",
+      "text": "No existing test is weakened; the only changed existing assertions are the intentional SIP default (latest request count now reserves a tail request when the feed is sip) and the provider-live workflow default."
+    }
+  ],
+  "active_session_id": "0a7b314f-52b2-4099-b962-1e2650a076d0",
   "branch": "fix/alpaca-sip-and-daily-guard",
-  "parent_branch": "staging",
-  "implementation_sha": "9af40199fa0fe6a175a07736a0fce4f72647dce7",
-  "remote_sha": null,
-  "active_session_id": null,
-  "previous_session_ids": [],
-  "goal_state": "not_started",
+  "dirty_paths": [],
+  "docker": {
+    "accounting_complete": true,
+    "available": true,
+    "build_cache_bytes": null,
+    "container_count": 0,
+    "containers": [],
+    "known_bytes": 0,
+    "over_budget": false,
+    "projects": [
+      "charting-dev-fix-alpaca-sip-and-daily-guard-20ea5abe",
+      "charting-stack-fix-alpaca-sip-and-daily-guard-20ea5abe"
+    ],
+    "testcontainer_sessions": [],
+    "threshold_bytes": 5000000000,
+    "unattributed_shared_layers_excluded": true,
+    "unique_image_bytes": 0,
+    "unknown_components": [],
+    "volume_bytes": 0,
+    "volume_count": 0,
+    "worktree_id": "fix-alpaca-sip-and-daily-guard-20ea5abee4"
+  },
   "goal_budget_policy": "unbounded_unless_human_authorized",
+  "goal_objective": "Advance fix/alpaca-sip-and-daily-guard: Human 2026-12-03 Yes do all of this: pre-23x5 daily-bar date guard and free Alpaca SIP history switch. Acceptance criteria: AC1: Historical Alpaca stock requests use feed=sip when the range ends outside the delay window, feed=iex when the range lies entirely inside it or when Alpaca answers 403 about recent SIP data, and an IEX tail for ranges crossing it; ALPACA_DATA_FEED=iex never requests SIP.; AC2: Latest-price and account-usage probe requests use ALPACA_REALTIME_FEED (default iex); each bar's provenance records the feed used; request-count estimators reserve the extra tail request.; AC3: The SIP D1 backfill cron is kill-switched, resumable through a Redis cursor, bounded by batch size and max seconds, stops permanently after one full pass via a done marker, and fetches only through the provider runtime and quota path with the normal upsert.; AC4: D1 bars of XNYS-family instruments labelled at or after 20:00 America/New_York are re-labelled to the next date's NY midnight (including a Sunday 21:00 ET label to Monday and DST boundaries); labels from 00:00 to 19:59 are untouched; one warning is logged per batch.; AC5: No existing test is weakened; the only changed existing assertions are the intentional SIP default (latest request count now reserves a tail request when the feed is sip) and the provider-live workflow default.. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree.",
+  "goal_request": {
+    "objective": "Advance fix/alpaca-sip-and-daily-guard: Human 2026-12-03 Yes do all of this: pre-23x5 daily-bar date guard and free Alpaca SIP history switch. Acceptance criteria: AC1: Historical Alpaca stock requests use feed=sip when the range ends outside the delay window, feed=iex when the range lies entirely inside it or when Alpaca answers 403 about recent SIP data, and an IEX tail for ranges crossing it; ALPACA_DATA_FEED=iex never requests SIP.; AC2: Latest-price and account-usage probe requests use ALPACA_REALTIME_FEED (default iex); each bar's provenance records the feed used; request-count estimators reserve the extra tail request.; AC3: The SIP D1 backfill cron is kill-switched, resumable through a Redis cursor, bounded by batch size and max seconds, stops permanently after one full pass via a done marker, and fetches only through the provider runtime and quota path with the normal upsert.; AC4: D1 bars of XNYS-family instruments labelled at or after 20:00 America/New_York are re-labelled to the next date's NY midnight (including a Sunday 21:00 ET label to Monday and DST boundaries); labels from 00:00 to 19:59 are untouched; one warning is logged per batch.; AC5: No existing test is weakened; the only changed existing assertions are the intentional SIP default (latest request count now reserves a tail request when the feed is sip) and the provider-live workflow default.. Required local profile: pending_agent_assessment. Stop at ready_for_human_review; do not integrate, promote, deploy, or modify another worktree."
+  },
+  "goal_request_state": "planning_required",
+  "goal_state": "planning_required",
+  "head": "11bbc119040f8878546082bd98341812acfc7511",
+  "implementation_sha": "9af40199fa0fe6a175a07736a0fce4f72647dce7",
+  "local_validation_profile": "pending_agent_assessment",
+  "next_action": "run make agent-session-start",
+  "parent_branch": "staging",
+  "plan_hash": "e0606e87e2690ab981c8bd5cbdeb010545a30caa9a4da3ab26405ac54ab0a366",
+  "planning_required": true,
   "planning_state": "draft",
+  "previous_session_ids": [],
   "progress": {
     "completed": [],
-    "total": 0,
+    "current_blocker": "none",
     "current_phase": "plan",
-    "current_blocker": "none"
+    "total": 0
   },
-  "next_action": "run make agent-session-start",
-  "retained_docker_resources": []
+  "remote": "9f1c3f45ea12cf819c21649f20ec93c8c9ac5bc5",
+  "remote_sha": "9f1c3f45ea12cf819c21649f20ec93c8c9ac5bc5",
+  "remote_synchronized": false,
+  "retained_docker_resources": [],
+  "schema": 2,
+  "session_id": "0a7b314f-52b2-4099-b962-1e2650a076d0",
+  "validation_tier": "full_integration",
+  "workstream": "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard/ops/workstreams/fix-alpaca-sip-and-daily-guard",
+  "workstream_files": [
+    "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard/ops/workstreams/fix-alpaca-sip-and-daily-guard/plan.yaml",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard/ops/workstreams/fix-alpaca-sip-and-daily-guard/handoff.md",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard/ops/workstreams/fix-alpaca-sip-and-daily-guard/validation.jsonl",
+    "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard/ops/workstreams/fix-alpaca-sip-and-daily-guard/session.json"
+  ],
+  "worktree": "/home/m920q/charting-platform/.ai/worktrees/fix-alpaca-sip-and-daily-guard",
+  "worktree_id": "fix-alpaca-sip-and-daily-guard-20ea5abee4"
 }
