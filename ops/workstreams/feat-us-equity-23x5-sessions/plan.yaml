@@ -63,6 +63,7 @@ owned_paths:
   - frontend/tests/unit/lib/test_sessions.test.ts
   - frontend/tests/unit/components/test_session_hours_toggle.test.ts
   - frontend/tests/unit/stores/test_user_settings.test.ts
+  - frontend/tests/e2e/on_demand_acquisition.spec.ts
   - ops/workstreams/feat-us-equity-23x5-sessions/plan.yaml
 dependencies: []
 acceptance_criteria:

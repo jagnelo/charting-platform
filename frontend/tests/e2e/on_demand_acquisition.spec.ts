@@ -920,6 +920,12 @@ test('main Workstation automatically discovers an unknown ticker and loads missi
     calendarEventResponses.push(events)
     await route.fulfill({ status: 200, json: events })
   })
+  // Intraday charts read exchange session windows. The fixture instrument does
+  // not exist in the backend, so answer with the API's real no-calendar shape.
+  await page.route(url => new URL(url).pathname === `/api/v1/instruments/${fixtureInstrumentId}/sessions`, async route => {
+    expect(route.request().method()).toBe('GET')
+    await route.fulfill({ status: 200, json: { timezone: null, calendar: null, sessions: [] } })
+  })
 
   await page.route('**/api/v1/instruments/search**', async route => {
     const url = new URL(route.request().url())
