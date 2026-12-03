@@ -8,7 +8,9 @@ Capabilities:
   - DiscoveryProvider     : US equity + crypto universe
 
 Auth: ALPACA_API_KEY + ALPACA_SECRET_KEY (free account sufficient).
-Data feed: ALPACA_DATA_FEED = "iex" (free) | "sip" (paid consolidated).
+Data feed: historical bars use ALPACA_DATA_FEED ("sip" default, "iex" opt-out).
+The free tier serves SIP history that ends at least ALPACA_SIP_DELAY_SECONDS ago;
+the newer tail and latest/snapshot endpoints use ALPACA_REALTIME_FEED ("iex").
 
 Rate limits (free IEX feed): 200 req/min on data endpoints.
 Assets endpoint: single call returns all tradeable symbols (~9 000 equities).
@@ -50,6 +52,7 @@ from app.providers.telemetry import observe_response
 logger = logging.getLogger(__name__)
 
 _DATA_BASE = "https://data.alpaca.markets/v2"
+_SIP_DELAY_MARGIN_SECONDS = 60  # safety margin on top of ALPACA_SIP_DELAY_SECONDS
 _DATA_V1_BASE = "https://data.alpaca.markets/v1"
 _DEFAULT_TRADING_BASE = "https://paper-api.alpaca.markets/v2"
 _ALLOWED_TRADING_BASES = {
@@ -149,7 +152,7 @@ class AlpacaProvider:
 
         self._require_configured()
         url = f"{_DATA_BASE}/stocks/bars/latest"
-        params = {"symbols": "AAPL", "feed": settings.ALPACA_DATA_FEED}
+        params = {"symbols": "AAPL", "feed": settings.ALPACA_REALTIME_FEED}
         # Capture the observation instant before transport. Alpaca's native
         # reset header is retained as an observation even when it denotes the
         # current/previous window boundary rather than a future timestamp;
@@ -243,6 +246,76 @@ class AlpacaProvider:
 
         is_crypto = _is_crypto(symbol)
         alpaca_sym = _to_alpaca_crypto(symbol) if is_crypto else symbol
+        common = dict(
+            timeframe=timeframe,
+            tf_str=tf_str,
+            alpaca_sym=alpaca_sym,
+            is_crypto=is_crypto,
+            adjusted=adjusted,
+            instrument_id=instrument_id,
+            data_source_id=data_source_id,
+        )
+        if is_crypto:
+            return self._fetch_segment(start=start, end=end, feed=None, **common)
+        return self._fetch_stock_history(
+            start, end, configured_feed=settings.ALPACA_DATA_FEED, **common
+        )
+
+    def _fetch_stock_history(
+        self,
+        start: datetime,
+        end: datetime,
+        *,
+        configured_feed: str,
+        **common: Any,
+    ) -> list[OHLCVBar]:
+        """Serve history from SIP up to the free-tier delay, IEX for the tail.
+
+        The free plan rejects SIP data newer than ~15 minutes. A request that
+        reaches into that window is split: SIP up to the cutoff and IEX (the
+        realtime feed) for the last bar period so the series stays current.
+        """
+
+        if str(configured_feed).lower() != "sip":
+            return self._fetch_segment(start=start, end=end, feed=configured_feed, **common)
+        realtime_feed = settings.ALPACA_REALTIME_FEED
+        delay = max(0, int(settings.ALPACA_SIP_DELAY_SECONDS)) + _SIP_DELAY_MARGIN_SECONDS
+        cutoff = datetime.now(UTC) - timedelta(seconds=delay)
+        if _as_utc(end) <= cutoff:
+            return self._fetch_segment(start=start, end=end, feed="sip", **common)
+        if _as_utc(start) >= cutoff:
+            logger.info(
+                "Alpaca %s request inside the %ss SIP delay window; using feed=%s",
+                common["alpaca_sym"],
+                delay,
+                realtime_feed,
+            )
+            return self._fetch_segment(start=start, end=end, feed=realtime_feed, **common)
+        bar_seconds = _TF_SECONDS.get(common["timeframe"], 86400)
+        tail_start = max(_as_utc(start), cutoff - timedelta(seconds=bar_seconds))
+        merged: dict[datetime, OHLCVBar] = {
+            bar.ts: bar
+            for bar in self._fetch_segment(start=start, end=cutoff, feed="sip", **common)
+        }
+        # Tail bars (newer, complete up to now) replace the SIP bar sharing a ts.
+        for bar in self._fetch_segment(start=tail_start, end=end, feed=realtime_feed, **common):
+            merged[bar.ts] = bar
+        return [merged[ts] for ts in sorted(merged)]
+
+    def _fetch_segment(
+        self,
+        *,
+        start: datetime,
+        end: datetime,
+        feed: str | None,
+        timeframe: Timeframe,
+        tf_str: str,
+        alpaca_sym: str,
+        is_crypto: bool,
+        adjusted: bool,
+        instrument_id: int | None,
+        data_source_id: int | None,
+    ) -> list[OHLCVBar]:
         url = f"{_DATA_BASE}/{'crypto' if is_crypto else 'stocks'}/bars"
         params: dict[str, Any] = {
             "symbols": alpaca_sym,
@@ -253,7 +326,7 @@ class AlpacaProvider:
             "adjustment": "split" if adjusted else "raw",
         }
         if not is_crypto:
-            params["feed"] = settings.ALPACA_DATA_FEED
+            params["feed"] = feed
 
         bars: list[OHLCVBar] = []
         page_token: str | None = None
@@ -265,6 +338,24 @@ class AlpacaProvider:
             try:
                 r = httpx.get(url, params=params, headers=self._headers(), timeout=30)
                 observe_response(r)
+                if params.get("feed") == "sip" and _is_recent_sip_denied(r):
+                    logger.info(
+                        "Alpaca denied recent SIP data for %s; retrying with feed=%s",
+                        alpaca_sym,
+                        settings.ALPACA_REALTIME_FEED,
+                    )
+                    return self._fetch_segment(
+                        start=start,
+                        end=end,
+                        feed=settings.ALPACA_REALTIME_FEED,
+                        timeframe=timeframe,
+                        tf_str=tf_str,
+                        alpaca_sym=alpaca_sym,
+                        is_crypto=is_crypto,
+                        adjusted=adjusted,
+                        instrument_id=instrument_id,
+                        data_source_id=data_source_id,
+                    )
                 if _is_invalid_symbol_answer(r):
                     # Alpaca does not list this symbol. That is a definitive
                     # no-data answer, not a transport failure to retry.
@@ -393,7 +484,7 @@ class AlpacaProvider:
         url = f"{_DATA_BASE}/{'crypto' if is_crypto else 'stocks'}/bars/latest"
         params: dict[str, Any] = {"symbols": alpaca_sym}
         if not is_crypto:
-            params["feed"] = settings.ALPACA_DATA_FEED
+            params["feed"] = settings.ALPACA_REALTIME_FEED
         try:
             r = httpx.get(url, params=params, headers=self._headers(), timeout=10)
             observe_response(r)
@@ -711,7 +802,21 @@ def estimate_ohlcv_request_count(
     if seconds is None or end <= start:
         return None
     candles = max(1, ceil((end - start).total_seconds() / seconds))
-    return max(1, (candles + _BARS_PAGE_SIZE - 1) // _BARS_PAGE_SIZE)
+    pages = max(1, (candles + _BARS_PAGE_SIZE - 1) // _BARS_PAGE_SIZE)
+    return pages + _sip_tail_requests(start, end)
+
+
+def _sip_tail_requests(start: datetime, end: datetime) -> int:
+    """One extra realtime-feed request when a SIP range reaches the delay window.
+
+    ``_fetch_stock_history`` splits such a range into a SIP request plus an IEX
+    tail request (a denied SIP request is likewise retried once on IEX).
+    """
+    if str(settings.ALPACA_DATA_FEED).lower() != "sip":
+        return 0
+    delay = max(0, int(settings.ALPACA_SIP_DELAY_SECONDS)) + _SIP_DELAY_MARGIN_SECONDS
+    cutoff = datetime.now(UTC) - timedelta(seconds=delay)
+    return 1 if _as_utc(end) > cutoff and _as_utc(start) < cutoff else 0
 
 
 def estimate_latest_ohlcv_request_count(timeframe: Timeframe, limit: int) -> int | None:
@@ -721,7 +826,24 @@ def estimate_latest_ohlcv_request_count(timeframe: Timeframe, limit: int) -> int
         return None
     lookback_seconds = seconds * limit * 1.4 + 86400
     candles = max(1, ceil(lookback_seconds / seconds) + 1)
-    return max(1, (candles + _BARS_PAGE_SIZE - 1) // _BARS_PAGE_SIZE)
+    pages = max(1, (candles + _BARS_PAGE_SIZE - 1) // _BARS_PAGE_SIZE)
+    return pages + (1 if str(settings.ALPACA_DATA_FEED).lower() == "sip" else 0)
+
+
+def _is_recent_sip_denied(response: httpx.Response) -> bool:
+    """Recognize the free-tier 403 for querying recent SIP data."""
+    if response.status_code != 403:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    message = payload.get("message") if isinstance(payload, dict) else None
+    return isinstance(message, str) and "sip" in message.lower()
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _is_invalid_symbol_answer(response: httpx.Response) -> bool:

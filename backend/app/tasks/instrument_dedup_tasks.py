@@ -76,3 +76,20 @@ async def prune_bar_observations_task(ctx: dict | None = None) -> dict:
     if summary["deleted"]:
         logger.info("bar observation retention pass: %s", summary)
     return summary
+
+
+async def backfill_alpaca_sip_d1_task(ctx: dict | None = None) -> dict:
+    """Re-fetch stored Alpaca D1 history via SIP (bounded, resumable, one pass)."""
+
+    from app.services.alpaca_sip_backfill import backfill_alpaca_sip_d1
+
+    if not settings.ALPACA_SIP_D1_BACKFILL_ENABLED:
+        return {"skipped": True, "reason": "alpaca sip d1 backfill disabled"}
+    if str(settings.ALPACA_DATA_FEED).lower() != "sip":
+        return {"skipped": True, "reason": "alpaca data feed is not sip"}
+    return await backfill_alpaca_sip_d1(
+        AsyncSessionLocal,
+        redis=(ctx or {}).get("redis"),
+        batch_size=int(settings.ALPACA_SIP_D1_BACKFILL_BATCH_SIZE),
+        max_seconds=float(settings.ALPACA_SIP_D1_BACKFILL_MAX_SECONDS),
+    )

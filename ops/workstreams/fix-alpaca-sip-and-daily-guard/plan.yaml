@@ -15,12 +15,46 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Human 2026-12-03 Yes do all of this: pre-23x5 daily-bar date guard and free Alpaca SIP history switch"
-scope: []
-owned_paths: []
+scope:
+  - Alpaca historical stock bars default to feed=sip, with the request end clamped to now minus ALPACA_SIP_DELAY_SECONDS (plus a 60s margin); ranges reaching the delay window split into SIP plus an IEX tail, a denied-recent-SIP 403 falls back to IEX, and latest/snapshot/probe endpoints stay on ALPACA_REALTIME_FEED (iex). ALPACA_DATA_FEED=iex remains the opt-out and each bar's provenance records its feed.
+  - One-off resumable, rate-limited, kill-switched arq cron that re-fetches full D1 history through SIP for active XNYS-family instruments with Alpaca D1 data, through the normal provider runtime and quota path with the normal upsert.
+  - Daily-bar trade-date guard at the common ingestion point that re-labels D1 timestamps at or after 20:00 America/New_York to the next date's NY midnight for XNYS-family instruments (23/5 trading starts Sunday 2026-12-06 21:00 ET).
+owned_paths:
+  - backend/app/providers/alpaca.py
+  - backend/app/config.py
+  - backend/app/services/market_data.py
+  - backend/app/services/ohlcv_coverage.py
+  - backend/app/services/alpaca_sip_backfill.py
+  - backend/app/tasks/instrument_dedup_tasks.py
+  - backend/app/workers/arq_worker.py
+  - backend/tests/unit/providers/test_alpaca_sip_feed.py
+  - backend/tests/unit/providers/test_new_providers.py
+  - backend/tests/unit/services/test_d1_trade_date_guard.py
+  - backend/tests/unit/tasks/test_alpaca_sip_backfill.py
+  - backend/tests/unit/workers/test_arq_worker.py
+  - backend/tests/unit/test_provider_secret_wiring.py
+  - docker-compose.yml
+  - deploy/rpi/compose.yml
+  - .github/workflows/provider-live.yml
+  - .env.example
+  - backend/.env.example
+  - ops/workstreams/fix-alpaca-sip-and-daily-guard/plan.yaml
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: "Historical Alpaca stock requests use feed=sip when the range ends outside the delay window, feed=iex when the range lies entirely inside it or when Alpaca answers 403 about recent SIP data, and an IEX tail for ranges crossing it; ALPACA_DATA_FEED=iex never requests SIP."
+  - id: AC2
+    text: "Latest-price and account-usage probe requests use ALPACA_REALTIME_FEED (default iex); each bar's provenance records the feed used; request-count estimators reserve the extra tail request."
+  - id: AC3
+    text: "The SIP D1 backfill cron is kill-switched, resumable through a Redis cursor, bounded by batch size and max seconds, stops permanently after one full pass via a done marker, and fetches only through the provider runtime and quota path with the normal upsert."
+  - id: AC4
+    text: "D1 bars of XNYS-family instruments labelled at or after 20:00 America/New_York are re-labelled to the next date's NY midnight (including a Sunday 21:00 ET label to Monday and DST boundaries); labels from 00:00 to 19:59 are untouched; one warning is logged per batch."
+  - id: AC5
+    text: "No existing test is weakened; the only changed existing assertions are the intentional SIP default (latest request count now reserves a tail request when the feed is sip) and the provider-live workflow default."
+branch_tests:
+  - cd backend && uv run pytest --override-ini addopts= -q tests/unit/providers/test_alpaca_sip_feed.py tests/unit/providers/test_new_providers.py tests/unit/services/test_d1_trade_date_guard.py tests/unit/tasks/test_alpaca_sip_backfill.py tests/unit/workers/test_arq_worker.py tests/unit/test_provider_secret_wiring.py tests/unit/services/test_market_data.py tests/unit/services/test_data_preparation_history_planning.py
+  - cd backend && uv run ruff check app tests/unit && uv run ruff format --check app tests/unit
+branch_tests_reason: Backend-only change; the provider is exercised with mocked HTTP, the cron through its guards and registration, and the date guard as a pure function. Real SIP behaviour was verified manually against Alpaca's free tier and is checked again by the staging gate and post-deploy worker failure tally.
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

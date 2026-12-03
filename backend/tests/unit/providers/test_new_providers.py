@@ -699,7 +699,16 @@ class TestAlpacaOHLCVParsing:
         assert estimate_ohlcv_request_count(Timeframe.D1, start, end) == 3
 
     def test_latest_request_count_covers_provider_lookback(self):
-        assert estimate_latest_ohlcv_request_count(Timeframe.M1, 1000) == 3
+        with patch("app.providers.alpaca.settings") as configured:
+            configured.ALPACA_DATA_FEED = "iex"
+            assert estimate_latest_ohlcv_request_count(Timeframe.M1, 1000) == 3
+
+    def test_latest_request_count_reserves_sip_tail_request(self):
+        # Default feed is SIP: the latest window reaches the free-tier delay
+        # window, so the adapter adds one IEX tail request.
+        with patch("app.providers.alpaca.settings") as configured:
+            configured.ALPACA_DATA_FEED = "sip"
+            assert estimate_latest_ohlcv_request_count(Timeframe.M1, 1000) == 4
 
     def test_fetch_ohlcv_parses_stock_bars(self):
         provider = AlpacaProvider()
