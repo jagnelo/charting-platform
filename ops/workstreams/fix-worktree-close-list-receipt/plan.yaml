@@ -1,0 +1,34 @@
+schema: 4
+branch: fix/worktree-close-list-receipt
+base_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+parent_branch: staging
+parent_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Continue working: fix make worktree-close crashing on list-shaped receipts in .ai/staging-attempts"
+planning_state: draft
+human_closure_authorization: pending
+closure_summary: pending
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: pending_agent_assessment
+local_validation_reason: pending agent assessment from changed paths and runtime impact
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Continue working: fix make worktree-close crashing on list-shaped receipts in .ai/staging-attempts"
+scope: []
+owned_paths: []
+dependencies: []
+acceptance_criteria: []
+branch_tests: []
+branch_tests_reason: pending agent assessment
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: authorized
+remaining_gaps: []
+progress:
+  completed: []
+  total: 0
+  current_phase: plan
+  current_blocker: none
+  next_action: complete the branch-owned plan before creating a goal
