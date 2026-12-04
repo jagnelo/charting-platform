@@ -54,7 +54,9 @@ def candidate(repo: Path, path: Path, known: set[Path]) -> dict[str, object]:
         for ledger in ledger_root.glob("*.json"):
             try:
                 data = json.loads(ledger.read_text())
-            except json.JSONDecodeError:
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
                 continue
             if data.get("candidate") == str(path):
                 ledgers.append(

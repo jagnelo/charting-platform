@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "branch": "fix/worktree-close-list-receipt",
+  "parent_branch": "staging",
+  "implementation_sha": "c8e4da48a00041f8c789ae5433485a1e898d6d73",
+  "remote_sha": null,
+  "active_session_id": null,
+  "previous_session_ids": [],
+  "goal_state": "not_started",
+  "goal_budget_policy": "unbounded_unless_human_authorized",
+  "planning_state": "draft",
+  "progress": {
+    "completed": [],
+    "total": 0,
+    "current_phase": "plan",
+    "current_blocker": "none"
+  },
+  "next_action": "run make agent-session-start",
+  "retained_docker_resources": []
+}

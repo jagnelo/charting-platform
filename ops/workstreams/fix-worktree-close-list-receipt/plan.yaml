@@ -1,0 +1,53 @@
+schema: 4
+branch: fix/worktree-close-list-receipt
+base_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+parent_branch: staging
+parent_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Continue working: fix make worktree-close crashing on list-shaped receipts in .ai/staging-attempts"
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-04 the human asked for this
+  topic (Continue working: fix make worktree-close crashing on list-shaped receipts). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  worktree-close and worktree-cleanup skip non-dict staging receipts and ledgers instead of crashing
+  Requires integration_capture: exact branch HEAD.
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: unit
+local_validation_reason: >-
+  workflow script change covered by tests/workflow unit tests
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Continue working: fix make worktree-close crashing on list-shaped receipts in .ai/staging-attempts"
+scope:
+  - make worktree-close and worktree cleanup must tolerate non-dict JSON files in .ai/staging-attempts and .ai/integration/ledger
+owned_paths:
+  - scripts/worktree.py
+  - scripts/worktree-cleanup.py
+  - tests/workflow/test_workflow_helpers.py
+  - ops/workstreams/fix-worktree-close-list-receipt/plan.yaml
+dependencies: []
+acceptance_criteria:
+  - id: AC1
+    text: worktree close ignores list-shaped or malformed staging-attempt receipts instead of crashing and still detects a valid green receipt for the exact source SHA
+  - id: AC2
+    text: worktree-cleanup ignores non-dict ledger JSON files
+branch_tests:
+  - uv run --project backend pytest tests/workflow/test_workflow_helpers.py -q
+  - uv run --project backend ruff check scripts/worktree.py scripts/worktree-cleanup.py tests/workflow/test_workflow_helpers.py
+branch_tests_reason: targeted workflow helper tests cover the changed scripts
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: ready_for_integration
+remaining_gaps: 
+  - "Production deployment needs the human's explicit approval."
+progress: 
+  completed: [AC1, AC2]
+  total: 2
+  current_phase: validation
+  current_blocker: none
+  next_action: "integrate through staging"
