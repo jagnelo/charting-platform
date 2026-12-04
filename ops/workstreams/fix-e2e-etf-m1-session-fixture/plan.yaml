@@ -1,0 +1,53 @@
+schema: 4
+branch: fix/e2e-etf-m1-session-fixture
+base_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+parent_branch: staging
+parent_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Continue working: make the no-snapshot ETF M1 e2e independent of the time of day by mocking the AMD sessions endpoint"
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-04 the human asked for this
+  topic (Continue working: make the no-snapshot ETF M1 e2e independent of the time of day). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  ETF first-use M1 journey pins instrument sessions to the no-calendar shape so its run-time-stamped
+  fixture bar shows at any hour Requires integration_capture: exact branch HEAD.
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: full_stack_browser
+local_validation_reason: >-
+  e2e spec change; precedent is offline Playwright listing locally with exact-source CI and the staging
+  gate running the browser flow
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Continue working: make the no-snapshot ETF M1 e2e independent of the time of day by mocking the AMD sessions endpoint"
+scope:
+  - Make the no-snapshot ETF first-use e2e independent of the time of day; its run-time-stamped M1 fixture bar was hidden by the default regular-hours session view outside 09:30-16:00 New York.
+owned_paths:
+  - frontend/tests/e2e/on_demand_acquisition.spec.ts
+  - ops/workstreams/fix-e2e-etf-m1-session-fixture/plan.yaml
+dependencies: []
+acceptance_criteria:
+  - id: AC1
+    text: "No assertion is removed, skipped or loosened and no Playwright retry setting is raised; the M1 '1 bars' provenance assertion stays."
+  - id: AC2
+    text: "Instrument sessions requests in the ETF first-use test are answered with the API's real no-calendar shape so the chart shows the fixture bar at any time of day."
+  - id: AC3
+    text: "Playwright lists the touched spec file."
+branch_tests:
+  - cd frontend && npm ci --no-audit --no-fund && npx playwright test --list tests/e2e/on_demand_acquisition.spec.ts
+branch_tests_reason: Spec compiles and lists offline; the edited flow is exercised by exact-source CI and the staging e2e-functional stage.
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: ready_for_integration
+remaining_gaps: 
+  - "Production deployment needs the human's explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3]
+  total: 3
+  current_phase: validation
+  current_blocker: none
+  next_action: "integrate through staging"
