@@ -5,13 +5,22 @@ parent_branch: staging
 parent_sha: c8e4da48a00041f8c789ae5433485a1e898d6d73
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Continue working: add retention for completed market_refresh_job rows and trim old provider_request_log response payloads to curb database growth"
-planning_state: draft
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-04 the human asked for this
+  topic (Continue working: add retention for completed market_refresh_job rows and trim old provider_request_log payloads). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  completed market_refresh_job rows are pruned after 7 days; PRICE_HISTORY provider_request_log payloads
+  are NULLed after 3 days through a Redis-cursor index walk; both run inside the existing refresh-tracking
+  retention cron Requires integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  backend service, task and arq cron changes; Postgres behavior is covered by CI and the staging gate, and
+  the production query plan was checked read-only with EXPLAIN
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Continue working: add retention for completed market_refresh_job rows and trim old provider_request_log response payloads to curb database growth"
@@ -42,11 +51,12 @@ branch_tests_reason: targeted unit tests cover both retention passes
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "Postgres-specific paths tested in CI/staging only, not locally"
+progress: 
+  completed: [AC1, AC2, AC3]
+  total: 3
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "integrate through staging"
