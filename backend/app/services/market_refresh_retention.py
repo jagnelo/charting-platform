@@ -178,6 +178,7 @@ async def prune_completed_refresh_jobs(
     cutoff = current - timedelta(days=float(retention_days))
     deadline = time.monotonic() + float(max_seconds)
     deleted = batches = 0
+    after_id = 0
     budget_exhausted = False
     while True:
         if time.monotonic() >= deadline:
@@ -189,6 +190,7 @@ async def prune_completed_refresh_jobs(
                     await db.execute(
                         select(MarketRefreshJob.id)
                         .where(
+                            MarketRefreshJob.id > after_id,
                             MarketRefreshJob.status == "completed",
                             MarketRefreshJob.updated_at < cutoff,
                         )
@@ -213,6 +215,7 @@ async def prune_completed_refresh_jobs(
             await db.commit()
         batches += 1
         deleted += int(result.rowcount or 0)
+        after_id = int(ids[-1])
         if len(ids) < int(batch_size):
             break
     return {

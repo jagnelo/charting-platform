@@ -59,6 +59,7 @@ async def prune_refresh_tracking_task(ctx: dict | None = None) -> dict:
             trim_price_history_payloads,
             {
                 "retention_days": float(settings.PROVIDER_REQUEST_LOG_PRICE_PAYLOAD_RETENTION_DAYS),
+                "redis": (ctx or {}).get("redis"),
             },
         ),
     ):
