@@ -38,6 +38,18 @@ from app.services.provider_runtime import (
 )
 
 _NON_PERSISTING_TOKENIZED_CANARIES = frozenset({"dinari"})
+# xStocks' public price-data and single-asset routes resolve only the
+# case-sensitive token symbol (e.g. "UMCx"); asset UUIDs return 404 since late
+# November 2026. Every other provider keeps its provider asset ID as identity.
+_SYMBOL_KEYED_PRICE_PROVIDERS = frozenset({"xstocks"})
+
+
+def _price_request_identifier(
+    provider_name: str | None, provider_asset_id: str | None, token_symbol: str | None
+) -> str | None:
+    if (provider_name or "").strip().lower() in _SYMBOL_KEYED_PRICE_PROVIDERS and token_symbol:
+        return token_symbol
+    return provider_asset_id or token_symbol
 
 
 async def _tokenized_asset_refresh_batch(
@@ -1229,7 +1241,8 @@ async def refresh_tokenized_prices(
     Discovery and quote reads are intentionally separate operations: a public
     catalogue response does not imply a current price, and quote polling must
     consume the provider's own durable quota contract.  The provider asset ID
-    is used as the request identity rather than the economic underlying ticker.
+    (or, for symbol-keyed providers such as xStocks, the token symbol) is used
+    as the request identity rather than the economic underlying ticker.
     """
 
     limit = max(1, min(int(max_assets), 1000))
@@ -1249,7 +1262,9 @@ async def refresh_tokenized_prices(
             int(instrument.id),
             detail.provider_name,
             detail.provider_asset_id,
-            detail.provider_asset_id or detail.token_symbol,
+            _price_request_identifier(
+                detail.provider_name, detail.provider_asset_id, detail.token_symbol
+            ),
         )
         for detail, instrument in rows
     ]

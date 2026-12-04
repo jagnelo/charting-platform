@@ -1595,3 +1595,52 @@ async def test_refresh_tokenized_events_reports_adapters_without_action_surface(
         "unlinked": 0,
         "failed": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_refresh_tokenized_prices_requests_xstocks_by_token_symbol(
+    db, instrument, monkeypatch
+):
+    # xStocks price-data and asset routes 404 for asset UUIDs and resolve only
+    # the case-sensitive token symbol.
+    await upsert_tokenized_asset(
+        AsyncSessionAdapter(db),
+        TokenizedAssetRecord(
+            provider="xstocks",
+            asset_id="a1b05653-8a90-437f-864d-c6f062e5e504",
+            symbol="UMCx",
+            name="United Microelectronics xStock",
+            underlying_symbol=instrument.symbol,
+            raw_payload={"id": "a1b05653-8a90-437f-864d-c6f062e5e504"},
+        ),
+    )
+    calls = []
+
+    async def fake_execute(_db, _capability, operation, **kwargs):
+        calls.append(
+            (
+                operation,
+                kwargs["provider_name"],
+                kwargs["provider_symbol"],
+                kwargs["usage_identity"],
+            )
+        )
+        return SimpleNamespace(
+            provider_name="xstocks",
+            result=TokenizedAssetRecord(
+                provider="xstocks",
+                asset_id="a1b05653-8a90-437f-864d-c6f062e5e504",
+                symbol="UMCx",
+                name="United Microelectronics xStock",
+                price=Decimal("13.905"),
+                underlying_symbol=instrument.symbol,
+                observed_at=datetime.now(UTC),
+                raw_payload={"price": {"quote": 13.905}},
+            ),
+        )
+
+    monkeypatch.setattr(tokenized_assets, "execute_provider_call", fake_execute)
+    result = await refresh_tokenized_prices(AsyncSessionAdapter(db), max_assets=10)
+
+    assert result["refreshed"] == 1
+    assert calls == [("get_tokenized_price", "xstocks", "UMCx", "UMCx")]
