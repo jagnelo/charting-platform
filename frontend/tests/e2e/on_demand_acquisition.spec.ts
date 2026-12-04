@@ -1886,6 +1886,14 @@ test('a no-snapshot ETF first use acquires fixture holdings and loads a resolved
       symbol_audit: { tier: 0, outcome: 'not_run', evidence_state: 'test_fixture', next_action: '', evidence_refs: [] },
     } satisfies ETFHoldingsCapability })
   })
+  // The acquired M1 fixture bar is stamped at run time. With real exchange
+  // sessions the default regular-hours view would hide it outside 09:30-16:00
+  // New York, so answer with the API's no-calendar shape to keep the assertion
+  // independent of when CI runs. Session filtering has its own unit coverage.
+  await page.route(url => /^\/api\/v1\/instruments\/\d+\/sessions$/.test(new URL(url).pathname), async route => {
+    expect(route.request().method()).toBe('GET')
+    await route.fulfill({ status: 200, json: { timezone: null, calendar: null, sessions: [] } })
+  })
   await page.route('**/api/v1/ohlcv/local/AMD/M1*', async route => {
     if (!successfulM1HistoryResponseReceived) return route.continue()
     localReadbackCount += 1

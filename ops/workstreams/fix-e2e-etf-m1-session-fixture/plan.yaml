@@ -15,12 +15,22 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Continue working: make the no-snapshot ETF M1 e2e independent of the time of day by mocking the AMD sessions endpoint"
-scope: []
-owned_paths: []
+scope:
+  - Make the no-snapshot ETF first-use e2e independent of the time of day; its run-time-stamped M1 fixture bar was hidden by the default regular-hours session view outside 09:30-16:00 New York.
+owned_paths:
+  - frontend/tests/e2e/on_demand_acquisition.spec.ts
+  - ops/workstreams/fix-e2e-etf-m1-session-fixture/plan.yaml
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: "No assertion is removed, skipped or loosened and no Playwright retry setting is raised; the M1 '1 bars' provenance assertion stays."
+  - id: AC2
+    text: "Instrument sessions requests in the ETF first-use test are answered with the API's real no-calendar shape so the chart shows the fixture bar at any time of day."
+  - id: AC3
+    text: "Playwright lists the touched spec file."
+branch_tests:
+  - cd frontend && npm ci --no-audit --no-fund && npx playwright test --list tests/e2e/on_demand_acquisition.spec.ts
+branch_tests_reason: Spec compiles and lists offline; the edited flow is exercised by exact-source CI and the staging e2e-functional stage.
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
