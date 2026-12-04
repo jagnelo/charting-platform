@@ -26,20 +26,54 @@ async def merge_duplicate_instruments_task(ctx: dict | None = None) -> dict:
 
 
 async def prune_refresh_tracking_task(ctx: dict | None = None) -> dict:
-    """Delete finished data-preparation tracking parents (bounded, idempotent)."""
+    """Bounded, idempotent retention: tracking parents, completed jobs, price payloads."""
 
-    from app.services.market_refresh_retention import prune_finished_tracking_parents
-
-    if not settings.MARKET_REFRESH_TRACKING_RETENTION_ENABLED:
-        return {"skipped": True, "reason": "tracking retention disabled"}
-    summary = await prune_finished_tracking_parents(
-        AsyncSessionLocal,
-        retention_days=float(settings.MARKET_REFRESH_TRACKING_RETENTION_DAYS),
-        batch_size=int(settings.MARKET_REFRESH_TRACKING_RETENTION_BATCH_SIZE),
-        max_seconds=float(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS),
+    from app.services.market_refresh_retention import (
+        prune_completed_refresh_jobs,
+        prune_finished_tracking_parents,
     )
-    if summary["deleted"]:
-        logger.info("refresh tracking retention pass: %s", summary)
+    from app.services.provider_request_log_retention import trim_price_history_payloads
+
+    if settings.MARKET_REFRESH_TRACKING_RETENTION_ENABLED:
+        summary = await prune_finished_tracking_parents(
+            AsyncSessionLocal,
+            retention_days=float(settings.MARKET_REFRESH_TRACKING_RETENTION_DAYS),
+            batch_size=int(settings.MARKET_REFRESH_TRACKING_RETENTION_BATCH_SIZE),
+            max_seconds=float(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS),
+        )
+        if summary["deleted"]:
+            logger.info("refresh tracking retention pass: %s", summary)
+    else:
+        summary = {"skipped": True, "reason": "tracking retention disabled"}
+    for key, runner, kwargs in (
+        (
+            "completed_jobs",
+            prune_completed_refresh_jobs,
+            {
+                "retention_days": float(settings.MARKET_REFRESH_COMPLETED_RETENTION_DAYS),
+                "batch_size": int(settings.MARKET_REFRESH_TRACKING_RETENTION_BATCH_SIZE),
+            },
+        ),
+        (
+            "price_payloads",
+            trim_price_history_payloads,
+            {
+                "retention_days": float(settings.PROVIDER_REQUEST_LOG_PRICE_PAYLOAD_RETENTION_DAYS),
+                "redis": (ctx or {}).get("redis"),
+            },
+        ),
+    ):
+        try:
+            summary[key] = await runner(
+                AsyncSessionLocal,
+                max_seconds=float(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS),
+                **kwargs,
+            )
+            if summary[key].get("deleted") or summary[key].get("trimmed"):
+                logger.info("retention pass %s: %s", key, summary[key])
+        except Exception:
+            logger.exception("retention pass %s failed", key)
+            summary[key] = {"error": True}
     return summary
 
 

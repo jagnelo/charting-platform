@@ -117,3 +117,42 @@ async def test_time_budget_stops_the_pass(db):
 
     assert summary["budget_exhausted"] is True
     assert summary["deleted"] == 0
+
+
+@pytest.mark.asyncio
+async def test_prune_completed_only_old_completed_rows(db):
+    from app.services.market_refresh_retention import prune_completed_refresh_jobs
+
+    def job(key, status, updated_at):
+        return MarketRefreshJob(
+            request_key=key,
+            capability="price_history",
+            status=status,
+            next_attempt_at=updated_at,
+            updated_at=updated_at,
+            metadata_payload={},
+        )
+
+    db.add_all(
+        [
+            job("old-done-1", "completed", OLD),
+            job("old-done-2", "completed", OLD),
+            job("old-done-3", "completed", OLD),
+            job("recent-done", "completed", RECENT),
+            job("old-failed", "failed", OLD),
+            job("old-queued", "queued", OLD),
+            job("old-tracking", "tracking", OLD),
+        ]
+    )
+    db.flush()
+
+    disabled = await prune_completed_refresh_jobs(_factory(db), retention_days=0, now=NOW)
+    assert disabled["skipped"] and len(_keys(db)) == 7
+
+    summary = await prune_completed_refresh_jobs(
+        _factory(db), retention_days=7, batch_size=2, now=NOW
+    )
+
+    assert summary["deleted"] == 3
+    assert summary["batches"] == 2
+    assert _keys(db) == {"recent-done", "old-failed", "old-queued", "old-tracking"}
