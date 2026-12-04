@@ -844,7 +844,9 @@ class WorkerSettings:
             cron(
                 scheduled_refresh_tracking_retention,
                 minute={11, 41},
-                timeout=max(60, int(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS) + 120),
+                timeout=max(
+                    60, 3 * int(settings.MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS) + 120
+                ),
             ),
         )
     if settings.MARKET_BAR_OBSERVATION_RETENTION_ENABLED:

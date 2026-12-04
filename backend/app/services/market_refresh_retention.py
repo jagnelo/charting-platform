@@ -154,3 +154,70 @@ async def prune_finished_tracking_parents(
         "budget_exhausted": budget_exhausted,
         "retention_days": float(retention_days),
     }
+
+
+async def prune_completed_refresh_jobs(
+    session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+    *,
+    retention_days: float,
+    batch_size: int = 5000,
+    max_seconds: float = 240.0,
+    now: datetime | None = None,
+) -> dict:
+    """Delete ``status='completed'`` jobs untouched for the retention window.
+
+    Nothing references ``market_refresh_job`` by foreign key; tracking parents
+    only hold child ids in JSON and already treat a missing child as terminal.
+    Other statuses (including ``tracking``) are never touched. ``<= 0``
+    disables the pass.
+    """
+
+    if float(retention_days) <= 0:
+        return {"skipped": True, "reason": "completed retention disabled", "deleted": 0}
+    current = now or datetime.now(UTC)
+    cutoff = current - timedelta(days=float(retention_days))
+    deadline = time.monotonic() + float(max_seconds)
+    deleted = batches = 0
+    budget_exhausted = False
+    while True:
+        if time.monotonic() >= deadline:
+            budget_exhausted = True
+            break
+        async with session_factory() as db:
+            ids = (
+                (
+                    await db.execute(
+                        select(MarketRefreshJob.id)
+                        .where(
+                            MarketRefreshJob.status == "completed",
+                            MarketRefreshJob.updated_at < cutoff,
+                        )
+                        .order_by(MarketRefreshJob.id)
+                        .limit(int(batch_size))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not ids:
+                break
+            result = await db.execute(
+                delete(MarketRefreshJob)
+                .where(
+                    MarketRefreshJob.id.in_(ids),
+                    MarketRefreshJob.status == "completed",
+                    MarketRefreshJob.updated_at < cutoff,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+        batches += 1
+        deleted += int(result.rowcount or 0)
+        if len(ids) < int(batch_size):
+            break
+    return {
+        "deleted": deleted,
+        "batches": batches,
+        "budget_exhausted": budget_exhausted,
+        "retention_days": float(retention_days),
+    }

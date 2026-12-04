@@ -3424,6 +3424,14 @@ class Settings(BaseSettings):
     MARKET_REFRESH_TRACKING_RETENTION_DAYS: int = 3
     MARKET_REFRESH_TRACKING_RETENTION_BATCH_SIZE: int = 5000
     MARKET_REFRESH_TRACKING_RETENTION_MAX_SECONDS: int = 240
+    # Completed market_refresh_job rows (any capability) are deleted once
+    # updated_at is older than this many days; 0 disables. No table references
+    # market_refresh_job by foreign key; other statuses are never touched.
+    MARKET_REFRESH_COMPLETED_RETENTION_DAYS: int = 7
+    # response_payloads of PRICE_HISTORY provider_request_log rows older than
+    # this many days are set to NULL (row, usage and quota evidence is kept);
+    # 0 disables. Other capabilities (ETF_HOLDINGS evidence) are never trimmed.
+    PROVIDER_REQUEST_LOG_PRICE_PAYLOAD_RETENTION_DAYS: int = 3
     # Retention of redundant market_bar_observation rows: a row identical (OHLCV,
     # vwap, adjustment basis/version) to the immediately preceding observation
     # of the same bar key, older than MIN_AGE_DAYS and not the latest for its

@@ -15,12 +15,30 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Continue working: add retention for completed market_refresh_job rows and trim old provider_request_log response payloads to curb database growth"
-scope: []
-owned_paths: []
+scope:
+  - "Delete completed market_refresh_job rows older than MARKET_REFRESH_COMPLETED_RETENTION_DAYS (default 7; 0 disables) in the existing retention cron"
+  - "NULL response_payloads of PRICE_HISTORY provider_request_log rows older than PROVIDER_REQUEST_LOG_PRICE_PAYLOAD_RETENTION_DAYS (default 3; 0 disables) in the same cron"
+owned_paths:
+  - backend/app/config.py
+  - backend/app/services/market_refresh_retention.py
+  - backend/app/services/provider_request_log_retention.py
+  - backend/app/tasks/instrument_dedup_tasks.py
+  - backend/app/workers/arq_worker.py
+  - backend/tests/unit/services/test_market_refresh_retention.py
+  - backend/tests/unit/services/test_provider_request_log_retention.py
+  - ops/workstreams/fix-ops-table-retention/plan.yaml
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: "Only status='completed' market_refresh_job rows with updated_at older than the window are deleted, in bounded batches; other statuses are untouched; 0 disables."
+  - id: AC2
+    text: "Only PRICE_HISTORY provider_request_log rows older than the window with non-empty response_payloads are set to NULL; other capabilities and rows are kept; 0 disables."
+  - id: AC3
+    text: "Both passes run from the existing scheduled_refresh_tracking_retention cron within time budgets."
+branch_tests:
+  - "cd backend && nice -n 15 uv run pytest tests/unit/services/test_market_refresh_retention.py tests/unit/services/test_provider_request_log_retention.py -q"
+  - "cd backend && uv run ruff check app/config.py app/services/market_refresh_retention.py app/services/provider_request_log_retention.py app/tasks/instrument_dedup_tasks.py app/workers/arq_worker.py" 
+branch_tests_reason: targeted unit tests cover both retention passes
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
