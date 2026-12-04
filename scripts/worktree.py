@@ -734,6 +734,27 @@ def running_projects(prefix: str) -> list[str]:
     )
 
 
+def green_receipt_covers(attempts: Path, branch: str, source_sha: str) -> bool:
+    for receipt in attempts.glob("*.json") if attempts.exists() else []:
+        try:
+            data = json.loads(receipt.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict) or data.get("state") != "green":
+            continue
+        sources = data.get("sources")
+        if not isinstance(sources, list):
+            continue
+        if any(
+            isinstance(item, dict)
+            and item.get("branch") == branch
+            and item.get("sha") == source_sha
+            for item in sources
+        ):
+            return True
+    return False
+
+
 def close(branch: str) -> None:
     path = branch_path(branch)
     if path == repo_root():
@@ -749,22 +770,7 @@ def close(branch: str) -> None:
         )
     source_sha = git("rev-parse", "HEAD", cwd=path)
     attempts = common_root() / ".ai" / "staging-attempts"
-    green = False
-    for receipt in attempts.glob("*.json") if attempts.exists() else []:
-        try:
-            data = json.loads(receipt.read_text())
-        except (OSError, json.JSONDecodeError):
-            continue
-        if data.get("state") != "green":
-            continue
-        sources = data.get("sources") or []
-        if any(
-            item.get("branch") == branch and item.get("sha") == source_sha
-            for item in sources
-            if isinstance(item, dict)
-        ):
-            green = True
-            break
+    green = green_receipt_covers(attempts, branch, source_sha)
     if not green:
         raise SystemExit(
             "no green staging receipt covers this exact source SHA; keep the worktree until staging CI passes"

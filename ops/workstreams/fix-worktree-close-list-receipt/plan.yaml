@@ -15,12 +15,23 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Continue working: fix make worktree-close crashing on list-shaped receipts in .ai/staging-attempts"
-scope: []
-owned_paths: []
+scope:
+  - make worktree-close and worktree cleanup must tolerate non-dict JSON files in .ai/staging-attempts and .ai/integration/ledger
+owned_paths:
+  - scripts/worktree.py
+  - scripts/worktree-cleanup.py
+  - tests/workflow/test_workflow_helpers.py
+  - ops/workstreams/fix-worktree-close-list-receipt/plan.yaml
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: worktree close ignores list-shaped or malformed staging-attempt receipts instead of crashing and still detects a valid green receipt for the exact source SHA
+  - id: AC2
+    text: worktree-cleanup ignores non-dict ledger JSON files
+branch_tests:
+  - uv run --project backend pytest tests/workflow/test_workflow_helpers.py -q
+  - uv run --project backend ruff check scripts/worktree.py scripts/worktree-cleanup.py tests/workflow/test_workflow_helpers.py
+branch_tests_reason: targeted workflow helper tests cover the changed scripts
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

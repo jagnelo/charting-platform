@@ -151,3 +151,27 @@ def test_goal_budget_requires_exact_human_authorization():
         session.authorized_goal_budget({"human_goal_budget_authorization": "1234"})
         is None
     )
+
+
+def test_green_receipt_scan_skips_list_shaped_receipts(tmp_path):
+    worktree = load("worktree_receipts", "scripts/worktree.py")
+    attempts = tmp_path / "staging-attempts"
+    attempts.mkdir()
+    (attempts / "a-list.json").write_text(json.dumps([{"state": "green"}]))
+    (attempts / "b-bad-sources.json").write_text(
+        json.dumps({"state": "green", "sources": "nope"})
+    )
+    (attempts / "c-green.json").write_text(
+        json.dumps(
+            {
+                "state": "green",
+                "sources": [
+                    "junk",
+                    {"branch": "fix/demo", "sha": "abc123"},
+                ],
+            }
+        )
+    )
+    assert worktree.green_receipt_covers(attempts, "fix/demo", "abc123")
+    assert not worktree.green_receipt_covers(attempts, "fix/demo", "other")
+    assert not worktree.green_receipt_covers(tmp_path / "missing", "fix/demo", "abc123")
