@@ -1,0 +1,34 @@
+schema: 4
+branch: fix/derived-bars-diff-write
+base_sha: 18ce11310fc6b2d5ea8b84de5c719cf1a474a0db
+parent_branch: staging
+parent_sha: 18ce11310fc6b2d5ea8b84de5c719cf1a474a0db
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
+planning_state: draft
+human_closure_authorization: pending
+closure_summary: pending
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: pending_agent_assessment
+local_validation_reason: pending agent assessment from changed paths and runtime impact
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
+scope: []
+owned_paths: []
+dependencies: []
+acceptance_criteria: []
+branch_tests: []
+branch_tests_reason: pending agent assessment
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: authorized
+remaining_gaps: []
+progress:
+  completed: []
+  total: 0
+  current_phase: plan
+  current_blocker: none
+  next_action: complete the branch-owned plan before creating a goal
