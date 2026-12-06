@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time
+from decimal import Decimal, InvalidOperation
 from typing import TypeVar
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.instrument import Instrument
@@ -172,6 +173,50 @@ async def _canonical_d1_factor_version(
     if not versions:
         return None
     return versions.pop() if len(versions) == 1 else None
+
+
+_NUMERIC_SCALES = {
+    "open": 8,
+    "high": 8,
+    "low": 8,
+    "close": 8,
+    "vwap": 8,
+    "volume": 4,
+}
+
+
+def _utc_timestamp(value: datetime) -> datetime:
+    return (value if value.tzinfo is not None else value.replace(tzinfo=UTC)).astimezone(UTC)
+
+
+def _same_numeric(stored: object, desired: object, scale: int) -> bool:
+    if stored is None or desired is None:
+        return stored is None and desired is None
+    quantum = Decimal(1).scaleb(-scale)
+    try:
+        return Decimal(str(stored)).quantize(quantum) == Decimal(str(desired)).quantize(quantum)
+    except (InvalidOperation, ValueError):
+        return False
+
+
+def _derived_row_matches(row: OHLCVBar, fields: dict[str, object]) -> bool:
+    """Whether a stored derived row already equals the recomputed values.
+
+    Numeric columns compare at their stored scale so an unrounded aggregate
+    (for example a computed VWAP) does not rewrite an unchanged row.
+    """
+
+    for name, desired in fields.items():
+        stored = getattr(row, name)
+        if name in _NUMERIC_SCALES:
+            if not _same_numeric(stored, desired, _NUMERIC_SCALES[name]):
+                return False
+        elif isinstance(stored, datetime) and isinstance(desired, datetime):
+            if _utc_timestamp(stored) != _utc_timestamp(desired):
+                return False
+        elif stored != desired:
+            return False
+    return True
 
 
 def _period_date(value: datetime, calendar: str | None) -> date:
@@ -609,7 +654,7 @@ async def materialize_derived_timeframes(
                     "derivation_method": DERIVATION_METHOD,
                 },
             )
-        delete_statement = delete(OHLCVBar).where(
+        existing_statement = select(OHLCVBar).where(
             OHLCVBar.instrument_id == instrument_id,
             OHLCVBar.timeframe == timeframe,
             OHLCVBar.is_adjusted.is_(adjusted),
@@ -619,8 +664,8 @@ async def materialize_derived_timeframes(
             else OHLCVBar.market_series_id.is_(None),
         )
         if normalized_end is not None:
-            delete_statement = delete_statement.where(OHLCVBar.ts <= normalized_end)
-        await db.execute(delete_statement.execution_options(synchronize_session=False))
+            existing_statement = existing_statement.where(OHLCVBar.ts <= normalized_end)
+        existing_rows = (await db.execute(existing_statement)).scalars().all()
         source_instrument = await db.get(Instrument, instrument_id)
         source_calendar = (
             await instrument_coverage_calendar(db, source_instrument)
@@ -633,50 +678,69 @@ async def materialize_derived_timeframes(
             adjustment_basis.value if hasattr(adjustment_basis, "value") else str(adjustment_basis)
         )
         effective_adjustment_version = adjustment_version or "legacy-unversioned"
-        db.add_all(
-            [
-                OHLCVBar(
-                    instrument_id=instrument_id,
-                    data_source_id=source_data_source_id,
-                    market_series_id=derived_series.id if derived_series is not None else None,
-                    timeframe=timeframe,
-                    ts=payload["ts"],
-                    open=payload["open"],
-                    high=payload["high"],
-                    low=payload["low"],
-                    close=payload["close"],
-                    volume=payload["volume"],
-                    vwap=payload["vwap"],
-                    is_adjusted=adjusted,
-                    adjustment_basis=effective_adjustment_basis,
-                    adjustment_version=effective_adjustment_version,
-                    provenance={
-                        "derivation_method": DERIVATION_METHOD,
-                        "source_timeframe": Timeframe.D1.value,
-                        "source_data_source_id": source_data_source_id,
-                        "source_market_series_id": (
-                            source_series.id if source_series is not None else None
-                        ),
-                        "adjustment_basis": effective_adjustment_basis,
-                        "adjustment_version": effective_adjustment_version,
-                    },
-                    is_derived=True,
-                    source_timeframe=Timeframe.D1.value,
-                    derivation_method=DERIVATION_METHOD,
-                    derived_at=now,
-                    source_bar_count=payload["source_bar_count"],
-                    source_start=payload["source_start"],
-                    source_end=payload["source_end"],
-                    session=session_code,
-                    scope_key=(
-                        f"series:{derived_series.id}:{session_code}"
-                        if derived_series is not None
-                        else "legacy:regular"
+        desired_rows = [
+            {
+                "instrument_id": instrument_id,
+                "data_source_id": source_data_source_id,
+                "market_series_id": derived_series.id if derived_series is not None else None,
+                "timeframe": timeframe,
+                "ts": payload["ts"],
+                "open": payload["open"],
+                "high": payload["high"],
+                "low": payload["low"],
+                "close": payload["close"],
+                "volume": payload["volume"],
+                "vwap": payload["vwap"],
+                "is_adjusted": adjusted,
+                "adjustment_basis": effective_adjustment_basis,
+                "adjustment_version": effective_adjustment_version,
+                "provenance": {
+                    "derivation_method": DERIVATION_METHOD,
+                    "source_timeframe": Timeframe.D1.value,
+                    "source_data_source_id": source_data_source_id,
+                    "source_market_series_id": (
+                        source_series.id if source_series is not None else None
                     ),
-                )
-                for payload in payloads
-            ]
-        )
+                    "adjustment_basis": effective_adjustment_basis,
+                    "adjustment_version": effective_adjustment_version,
+                },
+                "is_derived": True,
+                "source_timeframe": Timeframe.D1.value,
+                "derivation_method": DERIVATION_METHOD,
+                "source_bar_count": payload["source_bar_count"],
+                "source_start": payload["source_start"],
+                "source_end": payload["source_end"],
+                "session": session_code,
+                "scope_key": (
+                    f"series:{derived_series.id}:{session_code}"
+                    if derived_series is not None
+                    else "legacy:regular"
+                ),
+            }
+            for payload in payloads
+        ]
+        # Write only the difference. Re-deriving a long history usually
+        # changes just the newest week/month; deleting and reinserting every
+        # period churned millions of rows a day (vacuum, WAL and index bloat).
+        existing_by_ts: dict[datetime, OHLCVBar] = {}
+        for row in existing_rows:
+            key = _utc_timestamp(row.ts)
+            duplicate = existing_by_ts.get(key)
+            if duplicate is not None:
+                await db.delete(duplicate)
+            existing_by_ts[key] = row
+        for fields in desired_rows:
+            row = existing_by_ts.pop(_utc_timestamp(fields["ts"]), None)
+            if row is None:
+                db.add(OHLCVBar(**fields, derived_at=now))
+                continue
+            if _derived_row_matches(row, fields):
+                continue
+            for name, value in fields.items():
+                setattr(row, name, value)
+            row.derived_at = now
+        for stale_row in existing_by_ts.values():
+            await db.delete(stale_row)
         # The application AsyncSession disables autoflush. Read the just-added
         # derived rows explicitly before projecting their count and coverage.
         await db.flush()

@@ -183,6 +183,84 @@ async def test_materialize_derived_timeframes_persists_lineage_and_preserves_pro
 
 
 @pytest.mark.asyncio
+async def test_materialize_derived_timeframes_rewrites_only_changed_periods(db, instrument):
+    def _d1(day: int, close: str) -> OHLCVBar:
+        return OHLCVBar(
+            instrument_id=instrument.id,
+            timeframe=Timeframe.D1,
+            ts=datetime(2025, 1, day, tzinfo=UTC),
+            open=Decimal(close) - 1,
+            high=Decimal(close) + 2,
+            low=Decimal(close) - 2,
+            close=Decimal(close),
+            volume=Decimal("100"),
+            vwap=Decimal(close) / 3,
+            is_adjusted=True,
+        )
+
+    first_week = [_d1(2, "10"), _d1(3, "11")]
+    second_week = [_d1(9, "13")]
+    third_week = [_d1(16, "15")]
+    db.add_all(first_week + second_week + third_week)
+    db.flush()
+    assert await materialize_derived_timeframes(AsyncSessionAdapter(db), instrument.id) == {
+        "W1": 3,
+        "MN": 1,
+    }
+
+    def _derived(timeframe: Timeframe) -> list[OHLCVBar]:
+        return (
+            db.execute(
+                select(OHLCVBar)
+                .where(
+                    OHLCVBar.instrument_id == instrument.id,
+                    OHLCVBar.timeframe == timeframe,
+                    OHLCVBar.is_derived.is_(True),
+                )
+                .order_by(OHLCVBar.ts)
+            )
+            .scalars()
+            .all()
+        )
+
+    weekly_before = {
+        row.ts.replace(tzinfo=UTC): (row.id, row.derived_at) for row in _derived(Timeframe.W1)
+    }
+    monthly_before = _derived(Timeframe.MN)[0]
+    monthly_before_id = monthly_before.id
+
+    # A new daily bar extends the second week; the third week's only bar goes away.
+    db.add(_d1(10, "14"))
+    db.delete(third_week[0])
+    db.flush()
+    assert await materialize_derived_timeframes(AsyncSessionAdapter(db), instrument.id) == {
+        "W1": 2,
+        "MN": 1,
+    }
+
+    weekly_after = _derived(Timeframe.W1)
+    assert [row.ts.replace(tzinfo=UTC) for row in weekly_after] == [
+        datetime(2025, 1, 2, tzinfo=UTC),
+        datetime(2025, 1, 9, tzinfo=UTC),
+    ]
+    first_ts, second_ts = (row.ts.replace(tzinfo=UTC) for row in weekly_after)
+    # The unchanged week keeps its row and derivation time; the extended week
+    # is updated in place rather than deleted and reinserted.
+    assert (weekly_after[0].id, weekly_after[0].derived_at) == weekly_before[first_ts]
+    assert weekly_after[1].id == weekly_before[second_ts][0]
+    assert weekly_after[1].close == Decimal("14")
+    assert weekly_after[1].source_bar_count == 2
+    monthly_after = _derived(Timeframe.MN)
+    assert [row.id for row in monthly_after] == [monthly_before_id]
+    assert monthly_after[0].close == Decimal("14")
+
+    # Re-deriving unchanged input writes nothing.
+    derived_at_snapshot = [(row.id, row.derived_at) for row in _derived(Timeframe.W1)]
+    await materialize_derived_timeframes(AsyncSessionAdapter(db), instrument.id)
+    assert [(row.id, row.derived_at) for row in _derived(Timeframe.W1)] == derived_at_snapshot
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stored_signature_present", [False, True])
 async def test_cached_derived_state_recovers_with_autoflush_disabled_and_inherits_d1_contract(
     db, instrument, stored_signature_present
