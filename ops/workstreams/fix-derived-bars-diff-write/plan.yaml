@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 18ce11310fc6b2d5ea8b84de5c719cf1a474a0db
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,22 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
-scope: []
-owned_paths: []
+scope:
+  - Derived W1/MN materialization compares recomputed periods with stored derived rows and inserts, updates or deletes only the differences.
+owned_paths:
+  - backend/app/services/derived_timeframes.py
+  - backend/tests/unit/services/test_derived_timeframes.py
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: Re-deriving after a new D1 bar keeps unchanged derived rows (same id and derived_at) and updates the changed period in place.
+  - id: AC2
+    text: Periods no longer produced by the D1 source are deleted; re-deriving unchanged input writes nothing.
+  - id: AC3
+    text: Existing derived-timeframe, data-preparation, data-task, OHLCV and analysis router tests pass.
+branch_tests:
+  - cd backend && uv run pytest -q tests/unit/services/test_derived_timeframes.py tests/unit/services/test_data_preparation_service.py tests/unit/tasks/test_data_tasks.py tests/unit/routers/test_ohlcv_router.py tests/unit/routers/test_analysis_router.py
+branch_tests_reason: focused unit tests for derived materialization and its callers; CI runs the full suite including Postgres integration
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
