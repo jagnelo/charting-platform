@@ -5,13 +5,20 @@ parent_branch: staging
 parent_sha: 18ce11310fc6b2d5ea8b84de5c719cf1a474a0db
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
-planning_state: complete
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-06 the human asked for this
+  topic (continue working / cleanup). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Derived W1/MN materialization writes only changed periods; regression test proves unchanged rows are
+  kept and stale ones removed; 155 focused tests pass. Requires integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  backend service change under docker_integration classification
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Write derived W1/MN bars as a diff against stored rows instead of delete-all and reinsert, to cut ohlcv_bar churn, vacuum and WAL load"
@@ -34,11 +41,12 @@ branch_tests_reason: focused unit tests for derived materialization and its call
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "Production deployment needs the human's explicit approval."
+progress: 
+  completed: [AC1, AC2, AC3]
+  total: 3
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "ready for staging integration"
