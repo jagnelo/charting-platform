@@ -1,0 +1,34 @@
+schema: 4
+branch: fix/universe-unit-worker-signature
+base_sha: 44f870a2f0f4145ec09d2b27c69208abf31f8fc0
+parent_branch: staging
+parent_sha: 44f870a2f0f4145ec09d2b27c69208abf31f8fc0
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Fix the arq worker wrapper for reconcile_market_universe_unit so the chained daily universe reconciliation units (units, index, day) run again; add a signature-parity test for worker wrappers"
+planning_state: draft
+human_closure_authorization: pending
+closure_summary: pending
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: pending_agent_assessment
+local_validation_reason: pending agent assessment from changed paths and runtime impact
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Fix the arq worker wrapper for reconcile_market_universe_unit so the chained daily universe reconciliation units (units, index, day) run again; add a signature-parity test for worker wrappers"
+scope: []
+owned_paths: []
+dependencies: []
+acceptance_criteria: []
+branch_tests: []
+branch_tests_reason: pending agent assessment
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: authorized
+remaining_gaps: []
+progress:
+  completed: []
+  total: 0
+  current_phase: plan
+  current_blocker: none
+  next_action: complete the branch-owned plan before creating a goal
