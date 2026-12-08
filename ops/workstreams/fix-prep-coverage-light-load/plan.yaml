@@ -5,13 +5,21 @@ parent_branch: staging
 parent_sha: 8c74f3b35aedbb447b0185b0b00ac0c7b6c10d03
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Bound worker memory: history preparation coverage checks load only bar timestamps and series ids instead of full ORM rows"
-planning_state: complete
-human_closure_authorization: pending
-closure_summary: pending
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-08 the human asked for this
+  topic (Yes, start it (worker OOM fix)). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Preparation coverage and default-series checks read (ts, market_series_id) via load_cached_bar_keys
+  instead of full ORM rows; predicates shared with fetch_ohlcv through _cached_bar_scope. Requires
+  integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: pending_agent_assessment
-local_validation_reason: pending agent assessment from changed paths and runtime impact
+local_validation_profile: focused
+local_validation_reason: >-
+  Worker memory fix confined to the preparation coverage read path
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Bound worker memory: history preparation coverage checks load only bar timestamps and series ids instead of full ORM rows"
@@ -37,11 +45,140 @@ branch_tests_reason: Focused unit tests for the new loader and the preparation c
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
-status: authorized
-remaining_gaps: []
-progress:
-  completed: []
-  total: 0
-  current_phase: plan
+status: ready_for_integration
+remaining_gaps: 
+  - "T"
+  - "h"
+  - "e"
+  - " "
+  - "p"
+  - "r"
+  - "o"
+  - "v"
+  - "i"
+  - "d"
+  - "e"
+  - "r"
+  - "-"
+  - "c"
+  - "a"
+  - "p"
+  - "a"
+  - "b"
+  - "l"
+  - "e"
+  - " "
+  - "f"
+  - "e"
+  - "t"
+  - "c"
+  - "h"
+  - " "
+  - "p"
+  - "a"
+  - "t"
+  - "h"
+  - " "
+  - "s"
+  - "t"
+  - "i"
+  - "l"
+  - "l"
+  - " "
+  - "l"
+  - "o"
+  - "a"
+  - "d"
+  - "s"
+  - " "
+  - "t"
+  - "h"
+  - "e"
+  - " "
+  - "r"
+  - "e"
+  - "q"
+  - "u"
+  - "e"
+  - "s"
+  - "t"
+  - "e"
+  - "d"
+  - " "
+  - "c"
+  - "a"
+  - "c"
+  - "h"
+  - "e"
+  - "d"
+  - " "
+  - "r"
+  - "a"
+  - "n"
+  - "g"
+  - "e"
+  - " "
+  - "a"
+  - "s"
+  - " "
+  - "r"
+  - "o"
+  - "w"
+  - "s"
+  - ";"
+  - " "
+  - "c"
+  - "h"
+  - "u"
+  - "n"
+  - "k"
+  - "e"
+  - "d"
+  - " "
+  - "o"
+  - "l"
+  - "d"
+  - "e"
+  - "r"
+  - "-"
+  - "h"
+  - "i"
+  - "s"
+  - "t"
+  - "o"
+  - "r"
+  - "y"
+  - " "
+  - "r"
+  - "e"
+  - "q"
+  - "u"
+  - "e"
+  - "s"
+  - "t"
+  - "s"
+  - " "
+  - "k"
+  - "e"
+  - "e"
+  - "p"
+  - " "
+  - "t"
+  - "h"
+  - "a"
+  - "t"
+  - " "
+  - "b"
+  - "o"
+  - "u"
+  - "n"
+  - "d"
+  - "e"
+  - "d"
+  - "."
+progress: 
+  completed: [AC1, AC2, AC3]
+  total: 3
+  current_phase: validation
   current_blocker: none
-  next_action: complete the branch-owned plan before creating a goal
+  next_action: "Integrate through staging and deploy with human approval"
