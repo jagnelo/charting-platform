@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 8c74f3b35aedbb447b0185b0b00ac0c7b6c10d03
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Bound worker memory: history preparation coverage checks load only bar timestamps and series ids instead of full ORM rows"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,25 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Bound worker memory: history preparation coverage checks load only bar timestamps and series ids instead of full ORM rows"
-scope: []
-owned_paths: []
+scope:
+  - History preparation coverage checks read only bar timestamps and series ids, not full ORM rows
+owned_paths:
+  - backend/app/services/market_data.py
+  - backend/app/tasks/data_tasks.py
+  - backend/tests/unit/services/test_market_data_cached_bar_keys.py
+  - backend/tests/unit/services/test_data_preparation_worker_deeper_default.py
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: A local-only cached-bar key loader returns ts and market_series_id using the same series predicates as fetch_ohlcv
+  - id: AC2
+    text: The preparation job's selected and full range coverage checks use the key loader and keep identical coverage and default-series decisions
+  - id: AC3
+    text: Tests cover predicate parity with fetch_ohlcv and the preparation path not loading full rows
+branch_tests:
+  - backend/tests/unit/services/test_market_data_cached_bar_keys.py
+  - backend/tests/unit/services/test_data_preparation_worker_deeper_default.py
+branch_tests_reason: Focused unit tests for the new loader and the preparation coverage path; the full suite runs in CI
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

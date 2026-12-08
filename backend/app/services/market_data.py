@@ -12,9 +12,10 @@ import hashlib
 import logging
 from bisect import bisect_left
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 
 import numpy as np
 from sqlalchemy import and_, func, or_, select
@@ -1323,33 +1324,32 @@ async def _with_latest_price_refresh_gate(
             _LATEST_PRICE_REFRESH_LOCKS.pop(lock_key, None)
 
 
-async def _fetch_ohlcv_impl(
+@dataclass(frozen=True)
+class _CachedBarScope:
+    predicates: list
+    base_predicates: list
+    source_predicates: list
+    selected_series_id: int | None
+
+
+class CachedBarKey(NamedTuple):
+    """The two bar fields coverage and series selection read, without the row."""
+
+    ts: datetime
+    market_series_id: int | None
+
+
+async def _cached_bar_scope(
     db: AsyncSession,
     instrument: Instrument,
     timeframe: Timeframe,
     start: datetime,
-    end: datetime | None = None,
-    adjusted: bool = True,
+    end: datetime,
+    adjusted: bool,
     *,
-    allow_provider_fetch: bool = True,
-    source_provider: str | None = None,
-) -> list[OHLCVBar]:
-    # Synthetic instruments use computed OHLCV, not an external provider.
-    if instrument.is_synthetic:
-        bars = await recompute_synthetic_ohlcv(db, instrument, timeframe)
-        if end is None:
-            end = datetime.now(UTC)
-        return [b for b in bars if b.ts >= start and b.ts <= end]
-
-    await _acquire_database_refresh_lock(
-        db,
-        _ohlcv_refresh_lock_key(
-            instrument, timeframe, start, end, adjusted, source_provider=source_provider
-        ),
-    )
-
-    if end is None:
-        end = datetime.now(UTC)
+    source_provider: str | None,
+) -> _CachedBarScope:
+    """Build the stored-bar predicates ``fetch_ohlcv`` reads its cache with."""
 
     predicates = [
         OHLCVBar.instrument_id == instrument.id,
@@ -1408,6 +1408,94 @@ async def _fetch_ohlcv_impl(
         predicates.append(_default_series_bar_condition(instrument.id, timeframe, adjusted))
     if _seeded_market_data():
         predicates.append(_e2e_fixture_bar_condition())
+    return _CachedBarScope(
+        predicates=predicates,
+        base_predicates=base_predicates,
+        source_predicates=source_predicates,
+        selected_series_id=selected_series_id,
+    )
+
+
+async def load_cached_bar_keys(
+    db: AsyncSession,
+    instrument: Instrument,
+    timeframe: Timeframe,
+    start: datetime,
+    end: datetime | None = None,
+    adjusted: bool = True,
+    *,
+    source_provider: str | None = None,
+) -> list[CachedBarKey]:
+    """Return ``(ts, market_series_id)`` for the bars a local-only
+    ``fetch_ohlcv`` would return, without materializing ORM rows.
+
+    A deep intraday range holds tens of thousands of bars; as full rows one
+    such read costs hundreds of MB of worker memory, while coverage checks and
+    default-series selection need only these two columns.
+    """
+
+    if instrument.is_synthetic:
+        bars = await fetch_ohlcv(
+            db, instrument, timeframe, start, end, adjusted, allow_provider_fetch=False
+        )
+        return [CachedBarKey(bar.ts, bar.market_series_id) for bar in bars]
+    await _acquire_database_refresh_lock(
+        db,
+        _ohlcv_refresh_lock_key(
+            instrument, timeframe, start, end, adjusted, source_provider=source_provider
+        ),
+    )
+    if end is None:
+        end = datetime.now(UTC)
+    scope = await _cached_bar_scope(
+        db, instrument, timeframe, start, end, adjusted, source_provider=source_provider
+    )
+    stmt = (
+        select(OHLCVBar.ts, OHLCVBar.market_series_id)
+        .where(and_(*scope.predicates))
+        .order_by(OHLCVBar.ts)
+    )
+    return [
+        CachedBarKey(ts if ts.tzinfo else ts.replace(tzinfo=UTC), series_id)
+        for ts, series_id in (await db.execute(stmt)).all()
+    ]
+
+
+async def _fetch_ohlcv_impl(
+    db: AsyncSession,
+    instrument: Instrument,
+    timeframe: Timeframe,
+    start: datetime,
+    end: datetime | None = None,
+    adjusted: bool = True,
+    *,
+    allow_provider_fetch: bool = True,
+    source_provider: str | None = None,
+) -> list[OHLCVBar]:
+    # Synthetic instruments use computed OHLCV, not an external provider.
+    if instrument.is_synthetic:
+        bars = await recompute_synthetic_ohlcv(db, instrument, timeframe)
+        if end is None:
+            end = datetime.now(UTC)
+        return [b for b in bars if b.ts >= start and b.ts <= end]
+
+    await _acquire_database_refresh_lock(
+        db,
+        _ohlcv_refresh_lock_key(
+            instrument, timeframe, start, end, adjusted, source_provider=source_provider
+        ),
+    )
+
+    if end is None:
+        end = datetime.now(UTC)
+
+    scope = await _cached_bar_scope(
+        db, instrument, timeframe, start, end, adjusted, source_provider=source_provider
+    )
+    predicates = scope.predicates
+    base_predicates = scope.base_predicates
+    source_predicates = scope.source_predicates
+    selected_series_id = scope.selected_series_id
     stmt = select(OHLCVBar).where(and_(*predicates)).order_by(OHLCVBar.ts)
     cached = list((await db.execute(stmt)).scalars().all())
 
