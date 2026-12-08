@@ -631,12 +631,18 @@ UNIVERSE_RECONCILIATION_UNIT_TIMEOUT_SECONDS = 7200
 UNIVERSE_COVERAGE_TIMEOUT_SECONDS = 3600
 
 
-async def task_reconcile_market_universe_unit(ctx: dict, provider_names: list[str]):
-    """Reconcile one provider unit (enqueued by the daily reconciliation cron)."""
+async def task_reconcile_market_universe_unit(
+    ctx: dict, units: list[list[str]], index: int, day: str
+):
+    """Reconcile unit ``index`` of the day's chained plan, then chain the next.
+
+    Enqueued by the daily reconciliation cron as ``(units, index, day)``; the
+    arguments must match ``data_tasks.reconcile_market_universe_unit``.
+    """
 
     from app.tasks.data_tasks import reconcile_market_universe_unit
 
-    return await reconcile_market_universe_unit(ctx, provider_names)
+    return await reconcile_market_universe_unit(ctx, units, index, day)
 
 
 async def task_record_core_daily_coverage(ctx: dict):

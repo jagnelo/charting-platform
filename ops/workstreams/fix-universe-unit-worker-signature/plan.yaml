@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 44f870a2f0f4145ec09d2b27c69208abf31f8fc0
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Fix the arq worker wrapper for reconcile_market_universe_unit so the chained daily universe reconciliation units (units, index, day) run again; add a signature-parity test for worker wrappers"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,22 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Fix the arq worker wrapper for reconcile_market_universe_unit so the chained daily universe reconciliation units (units, index, day) run again; add a signature-parity test for worker wrappers"
-scope: []
-owned_paths: []
+scope:
+  - The arq wrapper registered as reconcile_market_universe_unit accepts the chained (units, index, day) arguments the daily cron enqueues and forwards them to data_tasks.
+owned_paths:
+  - backend/app/workers/arq_worker.py
+  - backend/tests/unit/workers/test_arq_worker.py
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: The registered reconcile_market_universe_unit job runs with exactly the arguments _enqueue_universe_unit enqueues.
+  - id: AC2
+    text: Worker wrappers registered under a data_tasks job name have the same parameters as that task (parity test).
+  - id: AC3
+    text: Existing arq worker and market universe completion tests pass.
+branch_tests:
+  - cd backend && uv run pytest -q tests/unit/workers/test_arq_worker.py tests/unit/services/test_market_universe_completion.py
+branch_tests_reason: worker registration and universe chain unit tests; CI runs the full suite
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

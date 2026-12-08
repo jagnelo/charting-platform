@@ -1351,3 +1351,63 @@ def test_alpaca_sip_d1_backfill_cron_is_registered_clear_of_other_minutes():
     assert len(jobs) == 1
     assert jobs[0].minute == {17, 47}
     assert arq_worker.scheduled_alpaca_sip_d1_backfill in arq_worker.WorkerSettings.functions
+
+
+def _registered_worker_function(name: str):
+    from app.workers.arq_worker import WorkerSettings
+
+    for function in WorkerSettings.functions:
+        if getattr(function, "name", None) == name:
+            return function.coroutine
+    raise AssertionError(f"{name} is not registered on WorkerSettings")
+
+
+def test_worker_wrappers_match_same_named_task_signatures():
+    """A wrapper registered under a data_tasks job name must accept that job's arguments."""
+
+    import inspect
+
+    from app.tasks import data_tasks
+    from app.workers.arq_worker import WorkerSettings
+
+    checked = 0
+    for function in WorkerSettings.functions:
+        target = getattr(data_tasks, getattr(function, "name", ""), None)
+        if target is None or target is function.coroutine:
+            continue
+        if not inspect.iscoroutinefunction(target):
+            continue
+        wrapper_params = list(inspect.signature(function.coroutine).parameters)[1:]
+        target_params = list(inspect.signature(target).parameters)[1:]
+        assert wrapper_params == target_params, function.name
+        checked += 1
+    assert checked >= 1
+
+
+@pytest.mark.asyncio
+async def test_registered_universe_unit_job_accepts_enqueued_arguments(monkeypatch):
+    """The cron enqueues (units, index, day); the registered job must run with them."""
+
+    from app.tasks import data_tasks
+
+    enqueued: list[tuple] = []
+
+    class _Redis:
+        async def enqueue_job(self, name, *args, **kwargs):
+            enqueued.append((name, args))
+            return object()
+
+    plan = [["alpaca"], ["edgar"]]
+    await data_tasks._enqueue_universe_unit(_Redis(), "2026-12-07", plan, 0)
+    assert enqueued and enqueued[0][0] == data_tasks.UNIVERSE_UNIT_JOB
+
+    received: list[tuple] = []
+
+    async def _fake_unit(ctx, units, index, day):
+        received.append((units, index, day))
+        return {"ok": True}
+
+    monkeypatch.setattr(data_tasks, "reconcile_market_universe_unit", _fake_unit)
+    job = _registered_worker_function(data_tasks.UNIVERSE_UNIT_JOB)
+    assert await job({}, *enqueued[0][1]) == {"ok": True}
+    assert received == [(plan, 0, "2026-12-07")]
