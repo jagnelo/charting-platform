@@ -17,7 +17,7 @@ closure_summary: >-
   integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: focused
+local_validation_profile: docker_integration
 local_validation_reason: >-
   Worker memory fix confined to the preparation coverage read path
 goal_budget_policy: unbounded_unless_human_authorized
