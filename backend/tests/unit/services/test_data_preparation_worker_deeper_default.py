@@ -318,6 +318,16 @@ async def test_worker_persists_first_alternate_series_returns_bars_and_queues_ol
     monkeypatch.setattr(market_data, "_fetch_provider", fetch_from_alpaca)
     monkeypatch.setattr(data_tasks, "fetch_ohlcv", market_data.fetch_ohlcv)
 
+    key_reads: list[str | None] = []
+
+    async def spy_load_cached_bar_keys(*args, **kwargs):
+        key_reads.append(kwargs.get("source_provider"))
+        return await market_data.load_cached_bar_keys(*args, **kwargs)
+
+    # Coverage and default-series checks read bar keys, never whole local rows
+    # (a deep intraday range as ORM rows exhausted the worker's memory cap).
+    monkeypatch.setattr(data_tasks, "load_cached_bar_keys", spy_load_cached_bar_keys)
+
     if retained_alternate:
         retained_read = await market_data._fetch_ohlcv_impl(
             adapter,
@@ -408,6 +418,7 @@ async def test_worker_persists_first_alternate_series_returns_bars_and_queues_ol
         assert summary["data_status"] == "partial"
         assert summary["range_coverage_status"] == "partial"
         assert summary["default_series_selected"] is True
+        assert key_reads and set(key_reads) == {"alpaca"}
 
     stored_default = db.execute(
         select(MarketSeriesDefault).where(

@@ -39,7 +39,11 @@ from app.services.derived_timeframes import (
     refresh_derived_timeframe_if_needed,
 )
 from app.services.etf_consumer_types import is_placeholder_symbol
-from app.services.market_data import _is_definitive_no_data, fetch_ohlcv
+from app.services.market_data import (
+    _is_definitive_no_data,
+    fetch_ohlcv,
+    load_cached_bar_keys,
+)
 from app.services.market_data_monitoring import build_shadow_report
 from app.services.market_refresh_queue import (
     DEPENDENCY_PENDING_ERROR,
@@ -3377,14 +3381,13 @@ async def process_refresh_jobs(
                                 or planned_start
                                 or full_range_start
                             )
-                            selected_range_bars = await fetch_ohlcv(
+                            selected_range_bars = await load_cached_bar_keys(
                                 db,
                                 instrument,
                                 timeframe,
                                 selected_range_start,
                                 end=full_range_end,
                                 adjusted=bool(preparation.get("adjusted", True)),
-                                allow_provider_fetch=False,
                                 source_provider=source_provider,
                             )
                             selected_coverage = assess_ohlcv_coverage(
@@ -3429,14 +3432,13 @@ async def process_refresh_jobs(
                                 complete_range_bars = (
                                     selected_range_bars
                                     if selected_range_start == full_range_start
-                                    else await fetch_ohlcv(
+                                    else await load_cached_bar_keys(
                                         db,
                                         instrument,
                                         timeframe,
                                         full_range_start,
                                         end=full_range_end,
                                         adjusted=bool(preparation.get("adjusted", True)),
-                                        allow_provider_fetch=False,
                                         source_provider=source_provider,
                                     )
                                 )
