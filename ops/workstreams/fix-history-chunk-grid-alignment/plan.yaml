@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 99754d1382bba253fe3789867c278ce4563ae122
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Stop duplicate deep-history chains: align older history continuation windows to a fixed grid so chains from successive maintenance heads share request keys and coalesce"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,22 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Stop duplicate deep-history chains: align older history continuation windows to a fixed grid so chains from successive maintenance heads share request keys and coalesce"
-scope: []
-owned_paths: []
+scope:
+  - Older history continuation windows start on a fixed per-timeframe grid so successive deepest-range chains share request keys
+owned_paths:
+  - backend/app/tasks/data_tasks.py
+  - backend/tests/unit/tasks/test_history_chunk_grid.py
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: Each older continuation window starts at the fixed grid cell holding its end, never spans more than the configured bars, and stays contiguous with the newer chunk
+  - id: AC2
+    text: Two heads anchored 15 minutes apart produce identical continuation request keys from their second continuation on, so the existing same-key join coalesces them
+  - id: AC3
+    text: Grid cells are correct for intraday, D1, W1, MN and Y1 timeframes
+branch_tests:
+  - cd backend && uv run pytest -q tests/unit/tasks/test_history_chunk_grid.py
+branch_tests_reason: Focused grid and continuation tests; the full suite runs in CI
 live_test_impact: none
 migration_impact: none
 deployment_impact: none

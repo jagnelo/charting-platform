@@ -1352,6 +1352,44 @@ def _history_chunk_start(end: datetime, timeframe: Timeframe, bars: int) -> date
     return current - timedelta(seconds=seconds * (slots - 1))
 
 
+_HISTORY_GRID_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# A Monday, so weekly grid cells start on week boundaries.
+_HISTORY_GRID_WEEK_EPOCH = datetime(1970, 1, 5, tzinfo=UTC)
+
+
+def _history_chunk_grid_start(end: datetime, timeframe: Timeframe, bars: int) -> datetime:
+    """Start of the fixed grid cell, ``bars`` slots wide, that holds ``end``.
+
+    Older-history continuations used to start ``bars`` slots before their end,
+    and that end followed the head request's ``now``. Maintenance re-requests
+    the deepest range every 15 minutes, so each request walked its own chain of
+    windows shifted by 15 minutes: request keys never matched, and the same
+    history was fetched again by every chain. Cells on a fixed grid give every
+    chain the same windows after its first continuation, so they share request
+    keys and the existing same-key join folds them together.
+    """
+
+    current = end.astimezone(UTC) if end.tzinfo else end.replace(tzinfo=UTC)
+    slots = max(1, int(bars))
+    if timeframe is Timeframe.MN:
+        month_index = current.year * 12 + current.month - 1
+        year, month_zero = divmod(month_index - month_index % slots, 12)
+        return datetime(max(1, year), month_zero + 1, 1, tzinfo=UTC)
+    if timeframe is Timeframe.Y1:
+        return datetime(max(1, current.year - current.year % slots), 1, 1, tzinfo=UTC)
+    if timeframe is Timeframe.W1:
+        monday = current.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
+            days=current.weekday()
+        )
+        weeks = (monday - _HISTORY_GRID_WEEK_EPOCH).days // 7
+        return _HISTORY_GRID_WEEK_EPOCH + timedelta(weeks=weeks - weeks % slots)
+    if timeframe is Timeframe.D1:
+        days = (current - _HISTORY_GRID_EPOCH).days
+        return _HISTORY_GRID_EPOCH + timedelta(days=days - days % slots)
+    cell = timedelta(seconds=TIMEFRAME_SECONDS[timeframe] * slots)
+    return _HISTORY_GRID_EPOCH + cell * ((current - _HISTORY_GRID_EPOCH) // cell)
+
+
 def _older_chunk_priority(
     *,
     current_priority: int,
@@ -2216,7 +2254,7 @@ async def _enqueue_older_history_chunk(
         return None
     previous_start = max(
         full_start,
-        _history_chunk_start(
+        _history_chunk_grid_start(
             previous_end,
             timeframe,
             max(1, int(settings.PROVIDER_ON_DEMAND_MAX_REQUESTED_BARS)),
