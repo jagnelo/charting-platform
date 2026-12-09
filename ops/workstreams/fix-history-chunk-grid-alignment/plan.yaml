@@ -1,0 +1,182 @@
+schema: 4
+branch: fix/history-chunk-grid-alignment
+base_sha: 99754d1382bba253fe3789867c278ce4563ae122
+parent_branch: staging
+parent_sha: 99754d1382bba253fe3789867c278ce4563ae122
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Stop duplicate deep-history chains: align older history continuation windows to a fixed grid so chains from successive maintenance heads share request keys and coalesce"
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-09 the human asked for this
+  topic (Yes, fix it (duplicate deep-history chains)). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Older history continuation windows start at a fixed grid cell (_history_chunk_grid_start), so successive
+  deepest-range chains share request keys after their first link and coalesce through the existing
+  same-key join. Requires integration_capture: exact branch HEAD.
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: docker_integration
+local_validation_reason: >-
+  Preparation queue change verified with unit tests and the Postgres preparation integration tests
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Stop duplicate deep-history chains: align older history continuation windows to a fixed grid so chains from successive maintenance heads share request keys and coalesce"
+scope:
+  - Older history continuation windows start on a fixed per-timeframe grid so successive deepest-range chains share request keys
+owned_paths:
+  - backend/app/tasks/data_tasks.py
+  - backend/tests/unit/tasks/test_history_chunk_grid.py
+dependencies: []
+acceptance_criteria:
+  - id: AC1
+    text: Each older continuation window starts at the fixed grid cell holding its end, never spans more than the configured bars, and stays contiguous with the newer chunk
+  - id: AC2
+    text: Two heads anchored 15 minutes apart produce identical continuation request keys from their second continuation on, so the existing same-key join coalesces them
+  - id: AC3
+    text: Grid cells are correct for intraday, D1, W1, MN and Y1 timeframes
+branch_tests:
+  - cd backend && uv run pytest -q tests/unit/tasks/test_history_chunk_grid.py
+branch_tests_reason: Focused grid and continuation tests; the full suite runs in CI
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: ready_for_integration
+remaining_gaps: 
+  - "E"
+  - "a"
+  - "c"
+  - "h"
+  - " "
+  - "n"
+  - "e"
+  - "w"
+  - " "
+  - "h"
+  - "e"
+  - "a"
+  - "d"
+  - " "
+  - "s"
+  - "t"
+  - "i"
+  - "l"
+  - "l"
+  - " "
+  - "e"
+  - "n"
+  - "q"
+  - "u"
+  - "e"
+  - "u"
+  - "e"
+  - "s"
+  - " "
+  - "o"
+  - "n"
+  - "e"
+  - " "
+  - "f"
+  - "i"
+  - "r"
+  - "s"
+  - "t"
+  - " "
+  - "c"
+  - "o"
+  - "n"
+  - "t"
+  - "i"
+  - "n"
+  - "u"
+  - "a"
+  - "t"
+  - "i"
+  - "o"
+  - "n"
+  - " "
+  - "b"
+  - "r"
+  - "i"
+  - "d"
+  - "g"
+  - "i"
+  - "n"
+  - "g"
+  - " "
+  - "t"
+  - "o"
+  - " "
+  - "t"
+  - "h"
+  - "e"
+  - " "
+  - "g"
+  - "r"
+  - "i"
+  - "d"
+  - ";"
+  - " "
+  - "c"
+  - "o"
+  - "m"
+  - "p"
+  - "l"
+  - "e"
+  - "t"
+  - "e"
+  - "d"
+  - " "
+  - "c"
+  - "h"
+  - "u"
+  - "n"
+  - "k"
+  - "s"
+  - " "
+  - "p"
+  - "r"
+  - "u"
+  - "n"
+  - "e"
+  - "d"
+  - " "
+  - "b"
+  - "y"
+  - " "
+  - "r"
+  - "e"
+  - "t"
+  - "e"
+  - "n"
+  - "t"
+  - "i"
+  - "o"
+  - "n"
+  - " "
+  - "a"
+  - "r"
+  - "e"
+  - " "
+  - "r"
+  - "e"
+  - "-"
+  - "w"
+  - "a"
+  - "l"
+  - "k"
+  - "e"
+  - "d"
+  - " "
+  - "o"
+  - "n"
+  - "c"
+  - "e"
+  - "."
+progress: 
+  completed: [AC1, AC2, AC3]
+  total: 3
+  current_phase: validation
+  current_blocker: none
+  next_action: "Integrate through staging and deploy with human approval"
