@@ -18,6 +18,27 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 pytestmark = pytest.mark.asyncio
 
 
+def _cached_keys_from(fetch):
+    """Serve the coverage key reads from the same local fake as ``fetch_ohlcv``."""
+    from app.services.market_data import CachedBarKey
+
+    async def load(
+        db, instrument, timeframe, start, end=None, adjusted=True, *, source_provider=None
+    ):
+        bars = await fetch(
+            db,
+            instrument,
+            timeframe,
+            start,
+            end=end,
+            adjusted=adjusted,
+            source_provider=source_provider,
+        )
+        return [CachedBarKey(bar.ts, bar.market_series_id) for bar in bars]
+
+    return load
+
+
 @pytest.fixture
 def preparation_database_urls(pg_container, test_database_url):
     raw_url = test_database_url or pg_container.get_connection_url()
@@ -768,6 +789,7 @@ async def test_worker_chunk_result_projects_while_older_continuation_is_queued(
         data_tasks, "_native_usage_job_for_operation_baseline", admitted_native_baseline
     )
     monkeypatch.setattr(data_tasks, "fetch_ohlcv", local_fetch)
+    monkeypatch.setattr(data_tasks, "load_cached_bar_keys", _cached_keys_from(local_fetch))
     result = await data_tasks.process_refresh_jobs({"redis": None}, limit=1)
     assert result["completed"] == 1
 
@@ -1009,6 +1031,7 @@ async def test_weekly_and_monthly_coverage_tracks_rematerialized_derived_series(
         data_tasks, "_native_usage_job_for_operation_baseline", admitted_native_baseline
     )
     monkeypatch.setattr(data_tasks, "fetch_ohlcv", local_fetch)
+    monkeypatch.setattr(data_tasks, "load_cached_bar_keys", _cached_keys_from(local_fetch))
     worker_result = await data_tasks.process_refresh_jobs({"redis": None}, limit=1)
     assert worker_result["completed"] == 1
 
@@ -2020,6 +2043,7 @@ async def test_duplicate_ensure_returns_while_shared_history_child_is_leased(
     monkeypatch.setattr(data_tasks, "AsyncSessionLocal", preparation_sessions)
     monkeypatch.setattr(data_tasks, "_history_chunk_plan_with_native_admission", fixed_plan)
     monkeypatch.setattr(data_tasks, "fetch_ohlcv", slow_local_fetch)
+    monkeypatch.setattr(data_tasks, "load_cached_bar_keys", _cached_keys_from(slow_local_fetch))
 
     async with preparation_sessions() as session:
         stock_type_id, _ = await _create_instrument_types(session)

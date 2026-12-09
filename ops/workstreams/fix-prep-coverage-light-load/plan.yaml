@@ -26,6 +26,7 @@ goal: "Bound worker memory: history preparation coverage checks load only bar ti
 scope:
   - History preparation coverage checks read only bar timestamps and series ids, not full ORM rows
 owned_paths:
+  - backend/tests/integration/test_data_preparation_queue_postgres.py
   - backend/app/services/market_data.py
   - backend/app/tasks/data_tasks.py
   - backend/tests/unit/services/test_market_data_cached_bar_keys.py
