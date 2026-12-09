@@ -40,8 +40,7 @@ acceptance_criteria:
   - id: AC3
     text: Tests cover predicate parity with fetch_ohlcv and the preparation path not loading full rows
 branch_tests:
-  - backend/tests/unit/services/test_market_data_cached_bar_keys.py
-  - backend/tests/unit/services/test_data_preparation_worker_deeper_default.py
+  - cd backend && uv run pytest -q tests/unit/services/test_market_data_cached_bar_keys.py tests/unit/services/test_data_preparation_worker_deeper_default.py
 branch_tests_reason: Focused unit tests for the new loader and the preparation coverage path; the full suite runs in CI
 live_test_impact: none
 migration_impact: none
