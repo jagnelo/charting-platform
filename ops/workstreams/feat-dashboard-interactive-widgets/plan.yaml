@@ -19,7 +19,7 @@ closure_summary: >-
   integration_capture: exact branch HEAD.
 validation_tier: full_integration
 human_validation_authorization: agent_default_full_integration
-local_validation_profile: docker_integration
+local_validation_profile: full_stack_browser
 local_validation_reason: >-
   Frontend feature verified with vue-tsc, the full vitest suite and a browser pass on the seeded branch
   stack
