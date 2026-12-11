@@ -7,9 +7,10 @@
       <span v-else>{{ Object.values(targetStatuses).join(' ') || 'No selected history is available yet.' }}</span>
     </div>
     <template v-else>
+      <TimeWindowBar :model-value="selectedWindow" @update:model-value="onSelectWindow" />
       <div ref="chartRef" class="uplot-host" />
       <div v-if="statusEntries.length" class="series-status" role="status">
-        <div v-for="item in statusEntries" :key="item.symbol">{{ item.symbol }}: {{ item.message }}</div>
+        <div v-for="item in statusEntries" :key="item.symbol" :title="`${item.symbol}: ${item.message}`">{{ item.symbol }}: {{ item.message }}</div>
       </div>
       <div v-if="tooltip" class="chart-tooltip">
         <span>{{ tooltip.date }}</span>
@@ -21,6 +22,29 @@
   </div>
 </template>
 
+<script lang="ts">
+/**
+ * Rebase ``column`` to 0% at the first visible finite, non-zero value.
+ * ``range`` is the visible x range; ``null`` means the whole series.
+ * Values outside the range are still rebased against the same basis.
+ */
+export function rebaseValues(
+  xs: ArrayLike<number>,
+  column: ReadonlyArray<number | null>,
+  range: { min: number; max: number } | null,
+): Array<number | null> {
+  const usable = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v !== 0
+  let base: number | null = null
+  for (let i = 0; i < column.length; i += 1) {
+    if (range && (xs[i] < range.min || xs[i] > range.max)) continue
+    if (usable(column[i])) { base = column[i] as number; break }
+  }
+  if (base === null) base = column.find(usable) ?? 1
+  const basis = base
+  return column.map(v => (v == null || !Number.isFinite(v) ? null : ((v - basis) / basis) * 100))
+}
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import uPlot from 'uplot'
@@ -28,6 +52,10 @@ import 'uplot/dist/uPlot.min.css'
 import { api } from '@/lib/api'
 import { ensureKnownInstrumentSymbol } from '@/lib/instruments'
 import { dataPreparationCoordinator, instrumentHistoryPreparationRequest, preparationStatusMessage, PreparationProgressRefreshQueue, shouldRefreshAnalysisProgress } from '@/lib/dataPreparation'
+import { HISTORY_TIMEFRAME_SECONDS } from '@/lib/onDemandAcquisition'
+import { zoomPanPlugin } from '@/lib/uplot/plugins/zoom-pan'
+import { MAX_WINDOW_BARS, barsForWindow, isTimeWindowId, rangeForWindow, windowStart, type TimeWindowId } from '@/lib/dashboard/timeWindows'
+import TimeWindowBar from '@/components/dashboard/TimeWindowBar.vue'
 import type { OHLCVBar, Timeframe } from '@/types'
 
 const props = defineProps<{
@@ -35,6 +63,8 @@ const props = defineProps<{
   config: Record<string, any>
   overrideSymbol?: string
 }>()
+
+const emit = defineEmits<{ patchConfig: [patch: Record<string, any>] }>()
 
 interface LoadedSeries {
   key: string
@@ -58,6 +88,14 @@ let plot: uPlot | null = null
 let resizeObserver: ResizeObserver | null = null
 let refreshSeq = 0
 let refreshController: AbortController | null = null
+const selectedWindow = ref<TimeWindowId | null>(isTimeWindowId(props.config.timeWindow) ? props.config.timeWindow : 'ALL')
+// Extra bars requested by a deeper window; 0 means just barLimit.
+let depthRequest = 0
+let loadedLimit = 0
+let plotXs: number[] = []
+let rawAligned: Array<Array<number | null>> = []
+let lastRebaseRange: { min: number; max: number } | null = null
+let rebasing = false
 
 const timeframe = computed<Timeframe>(() => props.config.timeframe ?? 'D1')
 const barLimit = computed(() => {
@@ -96,9 +134,82 @@ const targets = computed(() => {
 })
 const displayTarget = computed(() => targets.value.map(t => t.label || t.symbol).join(', '))
 
-const statusEntries = computed(() => Object.entries(targetStatuses.value)
-  .filter(([, message]) => message)
-  .map(([symbol, message]) => ({ symbol, message })))
+// One line per distinct message ("SPY, QQQ: ..."), so several series waiting on
+// the same reason do not crowd the chart out of a small widget.
+const statusEntries = computed(() => {
+  const bySymbols = new Map<string, string[]>()
+  for (const [symbol, message] of Object.entries(targetStatuses.value)) {
+    if (!message) continue
+    bySymbols.set(message, [...(bySymbols.get(message) ?? []), symbol])
+  }
+  return [...bySymbols].map(([message, symbols]) => ({ symbol: symbols.join(', '), message }))
+})
+
+function timeframeSeconds() {
+  return HISTORY_TIMEFRAME_SECONDS[timeframe.value] ?? 86400
+}
+
+function windowDepth(id: TimeWindowId | null) {
+  return id && id !== 'ALL' ? barsForWindow(id, timeframeSeconds()) : 0
+}
+
+function limitFor(depth: number) {
+  return Math.min(MAX_WINDOW_BARS, Math.max(barLimit.value, depth))
+}
+
+function loadedReaches(id: TimeWindowId) {
+  if (!plotXs.length) return false
+  const start = windowStart(id, new Date(plotXs[plotXs.length - 1] * 1000))
+  return start === null || plotXs[0] <= start.getTime() / 1000
+}
+
+function onSelectWindow(id: TimeWindowId) {
+  selectedWindow.value = id
+  emit('patchConfig', { timeWindow: id })
+  const target = id === 'ALL' ? MAX_WINDOW_BARS : limitFor(windowDepth(id))
+  const longest = Math.max(0, ...loadedSeries.value.map(s => s.values.length))
+  const exhausted = longest > 0 && longest < loadedLimit
+  const deeper = target > loadedLimit && !exhausted && (id === 'ALL' || !loadedReaches(id))
+  if (deeper) {
+    depthRequest = target
+    void refresh()
+    return
+  }
+  applyWindow(id)
+}
+
+function applyWindow(id: TimeWindowId) {
+  if (!plot || plotXs.length < 2) return
+  const range = rangeForWindow(id, plotXs)
+  if (range) plot.setScale('x', range)
+}
+
+function displayColumns(range: { min: number; max: number } | null) {
+  return normalize.value ? rawAligned.map(col => rebaseValues(plotXs, col, range)) : rawAligned
+}
+
+function rebaseVisible(u: uPlot) {
+  if (!normalize.value || rebasing) return
+  const { min, max } = u.scales.x
+  if (min == null || max == null) return
+  if (lastRebaseRange && lastRebaseRange.min === min && lastRebaseRange.max === max) return
+  lastRebaseRange = { min, max }
+  rebasing = true
+  try {
+    u.setData([plotXs, ...displayColumns(lastRebaseRange)] as uPlot.AlignedData, false)
+  } finally {
+    rebasing = false
+  }
+}
+
+function onUserRange(range: { min: number; max: number } | null) {
+  if (range === null) {
+    selectedWindow.value = 'ALL'
+    emit('patchConfig', { timeWindow: 'ALL' })
+  } else {
+    selectedWindow.value = null
+  }
+}
 
 async function loadBars(target: string, selectedTimeframe: Timeframe, selectedLimit: number) {
   const raw = await api.get<any[]>(`/ohlcv/${encodeURIComponent(target)}/${selectedTimeframe}`, {
@@ -125,8 +236,8 @@ async function refresh() {
   refreshController = controller
   const selectedTargets = targets.value.map(target => ({ ...target }))
   const selectedTimeframe = timeframe.value
-  const selectedLimit = barLimit.value
-  const selectedNormalize = normalize.value
+  const selectedLimit = limitFor(depthRequest)
+  loadedLimit = selectedLimit
   destroyPlot()
   tooltip.value = null
   targetStatuses.value = {}
@@ -157,13 +268,12 @@ async function refresh() {
             return
           }
           const rawValues = bars.map(b => b.close)
-          const first = rawValues.find(v => Number.isFinite(v) && v !== 0) ?? 1
           const item = {
             key: `${symbol}-${index}`,
             label: target.label || symbol,
             color: target.color,
             bars,
-            values: selectedNormalize ? rawValues.map(v => ((v - first) / first) * 100) : rawValues,
+            values: rawValues,
           }
           loadedSeries.value = [...loadedSeries.value.filter(series => series.key !== item.key), item]
           destroyPlot()
@@ -236,21 +346,29 @@ async function refresh() {
 
 function buildPlot() {
   if (!chartRef.value || !rootRef.value || !loadedSeries.value.length) return
-  const width = Math.max(220, rootRef.value.clientWidth)
-  const height = Math.max(120, rootRef.value.clientHeight)
+  const width = Math.max(220, chartRef.value.clientWidth || rootRef.value.clientWidth)
+  const height = Math.max(120, chartRef.value.clientHeight || rootRef.value.clientHeight)
   const longest = Math.max(...loadedSeries.value.map(s => s.values.length))
-  const x = Array.from({ length: longest }, (_, index) => index)
-  const aligned = loadedSeries.value.map(series => {
-    const offset = longest - series.values.length
-    return x.map((_, index) => index < offset ? null : series.values[index - offset])
+  const base = loadedSeries.value.find(s => s.values.length === longest)!
+  plotXs = Array.from({ length: longest }, (_, index) => {
+    const seconds = Math.floor(Date.parse(base.bars[index]?.ts ?? '') / 1000)
+    return Number.isFinite(seconds) ? seconds : index
   })
-  const data = [x, ...aligned] as uPlot.AlignedData
+  rawAligned = loadedSeries.value.map(series => {
+    const offset = longest - series.values.length
+    return plotXs.map((_, index) => index < offset ? null : series.values[index - offset])
+  })
+  const windowId = selectedWindow.value
+  const initialRange = windowId && windowId !== 'ALL' && plotXs.length >= 2 ? rangeForWindow(windowId, plotXs) : null
+  lastRebaseRange = initialRange
+  const data = [plotXs, ...displayColumns(initialRange)] as uPlot.AlignedData
   const opts: uPlot.Options = {
     width,
     height,
     legend: { show: false },
+    plugins: [zoomPanPlugin({ onUserRange })],
     cursor: { drag: { x: false, y: false } },
-    scales: { x: { time: false }, y: { auto: true } },
+    scales: { x: { time: true }, y: { auto: true } },
     axes: [
       {
         scale: 'x',
@@ -260,7 +378,6 @@ function buildPlot() {
         font: '10px monospace',
         grid: { stroke: '#171717', width: 1 },
         ticks: { stroke: '#242424' },
-        values: (_u, ticks) => ticks.map(t => formatTickDate(Number(t), longest)),
       },
       {
         scale: 'y',
@@ -290,11 +407,9 @@ function buildPlot() {
           tooltip.value = null
           return
         }
-        const firstSeries = loadedSeries.value[0]
-        const barIndex = idx - (longest - firstSeries.bars.length)
-        const date = firstSeries.bars[barIndex]?.ts
+        const seconds = Number((u.data[0] as ArrayLike<number>)[idx])
         tooltip.value = {
-          date: formatTooltipDate(date),
+          date: formatTooltipDate(Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : undefined),
           items: loadedSeries.value.map((series, index) => {
             const values = u.data[index + 1] as Array<number | null>
             return {
@@ -305,9 +420,11 @@ function buildPlot() {
           }),
         }
       }],
+      setScale: [(u, key) => { if (key === 'x') rebaseVisible(u) }],
     },
   }
   plot = new uPlot(opts, data, chartRef.value)
+  if (initialRange) plot.setScale('x', initialRange)
 }
 
 function destroyPlot() {
@@ -323,17 +440,9 @@ function resizePlot() {
     return
   }
   plot.setSize({
-    width: Math.max(220, rootRef.value.clientWidth),
-    height: Math.max(120, rootRef.value.clientHeight),
+    width: Math.max(220, chartRef.value?.clientWidth || rootRef.value.clientWidth),
+    height: Math.max(120, chartRef.value?.clientHeight || rootRef.value.clientHeight),
   })
-}
-
-function formatTickDate(index: number, longest: number) {
-  const firstSeries = loadedSeries.value[0]
-  const barIndex = Math.round(index) - (longest - firstSeries.bars.length)
-  const ts = firstSeries.bars[barIndex]?.ts
-  if (!ts) return ''
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
 }
 
 function formatTooltipDate(ts?: string) {
@@ -355,8 +464,16 @@ function formatValue(value: number) {
   return value.toFixed(4)
 }
 
-watch(() => [props.type, props.overrideSymbol, JSON.stringify(props.config)], refresh)
+function configKey() {
+  const { timeWindow: _timeWindow, ...rest } = props.config
+  return JSON.stringify(rest)
+}
+watch(() => [props.type, props.overrideSymbol, configKey()], () => {
+  depthRequest = windowDepth(selectedWindow.value)
+  void refresh()
+})
 onMounted(() => {
+  depthRequest = windowDepth(selectedWindow.value)
   resizeObserver = new ResizeObserver(resizePlot)
   if (rootRef.value) resizeObserver.observe(rootRef.value)
   refresh()
@@ -371,7 +488,19 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.series-status {
+  flex: none;
+  max-height: 34px;
+  overflow-y: auto;
+  padding: 1px 4px;
+  font-size: 10px;
+  line-height: 15px;
+  color: #9aa0a6;
+}
+.series-status > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .line-chart-widget {
+  display: flex;
+  flex-direction: column;
   position: relative;
   height: 100%;
   min-height: 0;
@@ -379,7 +508,8 @@ onUnmounted(() => {
 }
 .uplot-host {
   width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .line-chart-widget :deep(.uplot) {
   background: #0d0d0d;
@@ -389,7 +519,7 @@ onUnmounted(() => {
 }
 .chart-tooltip {
   position: absolute;
-  top: 6px;
+  top: 30px;
   left: 8px;
   right: 8px;
   display: flex;

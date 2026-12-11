@@ -44,14 +44,15 @@
           <span>Best <b>{{ formatPct(selectedMonth.best) }}</b></span>
           <span>Worst <b>{{ formatPct(selectedMonth.worst) }}</b></span>
         </div>
+        <TableFilterInput :controls="controls" placeholder="Filter years..." />
         <div class="record-table">
           <div class="record-row head">
-            <span>Year</span>
-            <span>Perf</span>
-            <span>Range</span>
-            <span>Vol</span>
+            <SortHeader :controls="controls" column-key="year" label="Year" />
+            <SortHeader :controls="controls" column-key="perf" label="Perf" />
+            <SortHeader :controls="controls" column-key="range" label="Range" />
+            <SortHeader :controls="controls" column-key="vol" label="Vol" />
           </div>
-          <div v-for="record in selectedMonth.records" :key="record.year" class="record-row">
+          <div v-for="record in controls.visibleRows.value" :key="record.year" class="record-row">
             <span>{{ record.year }}</span>
             <b :class="record.performance >= 0 ? 'pos' : 'neg'">{{ formatPct(record.performance) }}</b>
             <span>{{ formatPct(record.high_low_range) }}</span>
@@ -66,6 +67,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '@/lib/api'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 
 type Metric = 'performance' | 'range' | 'volatility' | 'volume'
 
@@ -104,6 +108,7 @@ interface SeasonalityResponse {
 }
 
 const props = defineProps<{ config: Record<string, any>; overrideSymbol?: string }>()
+const emit = defineEmits<{ patchConfig: [patch: Record<string, any>] }>()
 
 const metrics: Array<{ value: Metric; label: string }> = [
   { value: 'performance', label: 'Perf' },
@@ -122,6 +127,25 @@ const loading = ref(false)
 const error = ref('')
 let loadSeq = 0
 let mounted = false
+
+const monthRecords = computed(() => selectedMonth.value?.records ?? [])
+const tableColumns: TableColumn<SeasonalityRecord>[] = [
+  { key: 'year', label: 'Year', value: record => record.year },
+  { key: 'perf', label: 'Perf', value: record => record.performance, text: record => formatPct(record.performance) },
+  { key: 'range', label: 'Range', value: record => record.high_low_range, text: record => formatPct(record.high_low_range) },
+  { key: 'vol', label: 'Vol', value: record => record.volume, text: record => formatCompact(record.volume) },
+]
+const controls = useTableControls(monthRecords, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
 
 async function load() {
   const seq = ++loadSeq
@@ -316,6 +340,7 @@ onBeforeUnmount(() => {
 }
 .record-row b { text-align: right; }
 .record-row span:not(:first-child) { text-align: right; }
+.record-row.head > :not(:first-child) { justify-self: end; }
 .pos { color: #26a69a; }
 .neg { color: #ef5350; }
 .widget-state {

@@ -322,6 +322,8 @@ const emit = defineEmits<{
   'custom-date-sort-toggle': []
   'custom-date-sort-cancel': []
   'custom-date-sort-range': [range: CustomDateSortRange]
+  /** Fired after a user-driven zoom/pan (never for programmatic setVisibleTimeRange). */
+  'user-range-change': []
 }>()
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -2355,6 +2357,7 @@ function setupInteraction(u: uPlot) {
     // stale after a real wheel/trackpad pan. The clamped requested range is
     // the authoritative interaction state for this turn.
     isAtLatest.value = isChartRangeAtLatest(max, x[x.length - 1], span)
+    emit('user-range-change')
     // Note: drawings are re-rendered via the draw hook after uPlot commits the canvas.
     // An explicit renderVisualOverlays() here would draw at the new scale while the chart
     // canvas is still at the old scale (uPlot batches canvas updates), causing drawings to float.
@@ -3890,7 +3893,43 @@ watch(() => props.linkedTimestamp, (timestamp) => {
   applyLinkedTimestamp(timestamp)
 })
 
-defineExpose({ jumpToTs })
+/**
+ * Show the loaded bars between two unix-second timestamps. Programmatic and
+ * additive: it reuses the setInitialView/goToLatest scale path (index x-scale,
+ * y autoscale via setData) and never emits `user-range-change`.
+ */
+function setVisibleTimeRange(minTs: number, maxTs: number): boolean {
+  if (!uplot) return false
+  const ts = barTimestamps.value
+  if (!ts.length || !(maxTs >= minTs)) return false
+  let first = ts.findIndex(t => t >= minTs)
+  if (first === -1) first = ts.length - 1
+  let last = ts.length - 1
+  while (last > first && ts[last] > maxTs) last -= 1
+  const span = Math.max(1, last - first + 1)
+  const atLatest = last === ts.length - 1
+  // The live-edge margin (at least 36 bars) would dwarf a short preset window;
+  // keep a little room proportional to the window instead.
+  const margin = atLatest ? Math.min(latestRightMargin(span), Math.max(1, span * 0.1)) : 0
+  const min = Math.max(-0.5, first - 0.5)
+  // Like the chart's own zoom/pan (setXRange): only the x scale changes. A
+  // setData here would re-autoscale x and discard the requested range.
+  uplot.setScale('x', { min, max: last + 0.5 + margin })
+  isAtLatest.value = atLatest
+  // uPlot ranges y in the same batch, before the new x range is committed, so
+  // an auto y range would still fit the previous window. Re-range it once the
+  // x scale has settled.
+  const chart = uplot
+  requestAnimationFrame(() => {
+    if (uplot !== chart || !autoY.value) return
+    const [yMin, yMax] = yRangeFn(chart)
+    chart.setScale('y', { min: yMin, max: yMax })
+  })
+  renderVisualOverlays()
+  return true
+}
+
+defineExpose({ jumpToTs, setVisibleTimeRange })
 </script>
 
 <style scoped>

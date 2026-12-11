@@ -29,23 +29,24 @@
     <div v-else-if="error" class="options-state error">{{ error }}</div>
     <div v-else-if="!rows.length" class="options-state">No options available</div>
     <div v-else-if="viewMode === 'straddle'" class="options-table-wrap">
+      <TableFilterInput :controls="straddleControls" placeholder="Filter strikes (e.g. 450 or strike:450)..." />
       <table class="options-table options-table--straddle" :class="{ compact }">
         <thead>
           <tr>
-            <th>Call Bid</th>
-            <th>Call Ask</th>
-            <th>Call OI</th>
-            <th>Call IV</th>
-            <th class="strike-col">Strike</th>
-            <th>Put IV</th>
-            <th>Put OI</th>
-            <th>Put Bid</th>
-            <th>Put Ask</th>
+            <th :aria-sort="straddleControls.ariaSort('callBid')"><SortHeader :controls="straddleControls" column-key="callBid" label="Call Bid" /></th>
+            <th :aria-sort="straddleControls.ariaSort('callAsk')"><SortHeader :controls="straddleControls" column-key="callAsk" label="Call Ask" /></th>
+            <th :aria-sort="straddleControls.ariaSort('callOi')"><SortHeader :controls="straddleControls" column-key="callOi" label="Call OI" /></th>
+            <th :aria-sort="straddleControls.ariaSort('callIv')"><SortHeader :controls="straddleControls" column-key="callIv" label="Call IV" /></th>
+            <th class="strike-col" :aria-sort="straddleControls.ariaSort('strike')"><SortHeader :controls="straddleControls" column-key="strike" label="Strike" /></th>
+            <th :aria-sort="straddleControls.ariaSort('putIv')"><SortHeader :controls="straddleControls" column-key="putIv" label="Put IV" /></th>
+            <th :aria-sort="straddleControls.ariaSort('putOi')"><SortHeader :controls="straddleControls" column-key="putOi" label="Put OI" /></th>
+            <th :aria-sort="straddleControls.ariaSort('putBid')"><SortHeader :controls="straddleControls" column-key="putBid" label="Put Bid" /></th>
+            <th :aria-sort="straddleControls.ariaSort('putAsk')"><SortHeader :controls="straddleControls" column-key="putAsk" label="Put Ask" /></th>
           </tr>
         </thead>
         <tbody>
           <tr
-            v-for="row in straddleRows"
+            v-for="row in straddleControls.visibleRows.value"
             :key="row.strike"
             class="options-row"
           >
@@ -63,27 +64,28 @@
       </table>
     </div>
     <div v-else class="options-table-wrap">
+      <TableFilterInput :controls="listControls" placeholder="Filter contracts (e.g. call or strike:450)..." />
       <table class="options-table" :class="{ compact }">
         <thead>
           <tr>
-            <th>Contract</th>
-            <th>Bid</th>
-            <th>Ask</th>
-            <th>Mark</th>
-            <th>Last</th>
-            <th>Vol</th>
-            <th>OI</th>
-            <th>IV</th>
-            <th>Delta</th>
-            <th>Gamma</th>
-            <th>Theta</th>
-            <th>Vega</th>
-            <th>Rho</th>
+            <th :aria-sort="listControls.ariaSort('contract')"><SortHeader :controls="listControls" column-key="contract" label="Contract" /></th>
+            <th :aria-sort="listControls.ariaSort('bid')"><SortHeader :controls="listControls" column-key="bid" label="Bid" /></th>
+            <th :aria-sort="listControls.ariaSort('ask')"><SortHeader :controls="listControls" column-key="ask" label="Ask" /></th>
+            <th :aria-sort="listControls.ariaSort('mark')"><SortHeader :controls="listControls" column-key="mark" label="Mark" /></th>
+            <th :aria-sort="listControls.ariaSort('last')"><SortHeader :controls="listControls" column-key="last" label="Last" /></th>
+            <th :aria-sort="listControls.ariaSort('volume')"><SortHeader :controls="listControls" column-key="volume" label="Vol" /></th>
+            <th :aria-sort="listControls.ariaSort('oi')"><SortHeader :controls="listControls" column-key="oi" label="OI" /></th>
+            <th :aria-sort="listControls.ariaSort('iv')"><SortHeader :controls="listControls" column-key="iv" label="IV" /></th>
+            <th :aria-sort="listControls.ariaSort('delta')"><SortHeader :controls="listControls" column-key="delta" label="Delta" /></th>
+            <th :aria-sort="listControls.ariaSort('gamma')"><SortHeader :controls="listControls" column-key="gamma" label="Gamma" /></th>
+            <th :aria-sort="listControls.ariaSort('theta')"><SortHeader :controls="listControls" column-key="theta" label="Theta" /></th>
+            <th :aria-sort="listControls.ariaSort('vega')"><SortHeader :controls="listControls" column-key="vega" label="Vega" /></th>
+            <th :aria-sort="listControls.ariaSort('rho')"><SortHeader :controls="listControls" column-key="rho" label="Rho" /></th>
           </tr>
         </thead>
         <tbody>
           <tr
-            v-for="row in rows"
+            v-for="row in listControls.visibleRows.value"
             :key="row.instrument_id"
             class="options-row"
             @click="$emit('open-symbol', row.symbol)"
@@ -114,6 +116,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '@/lib/api'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 import { ensureKnownInstrumentSymbol, formatInstrumentLookupError } from '@/lib/instruments'
 import type { OptionChainResponse, OptionChainRow } from '@/types'
 
@@ -154,6 +159,47 @@ const straddleRows = computed(() => {
   }
   return [...grouped.values()].sort((a, b) => a.strike - b.strike)
 })
+type StraddleRow = (typeof straddleRows.value)[number]
+const num = (value: unknown): number | null => {
+  const n = Number(value)
+  return value == null || !Number.isFinite(n) ? null : n
+}
+// Unsorted keeps strikes ascending (straddleRows) / the API order (list).
+const straddleColumns: TableColumn<StraddleRow>[] = [
+  { key: 'callBid', label: 'Call Bid', value: r => num(r.call?.bid), filterable: false },
+  { key: 'callAsk', label: 'Call Ask', value: r => num(r.call?.ask), filterable: false },
+  { key: 'callOi', label: 'Call OI', value: r => num(r.call?.open_interest), filterable: false },
+  { key: 'callIv', label: 'Call IV', value: r => num(r.call?.implied_vol), filterable: false },
+  { key: 'strike', label: 'Strike', value: r => r.strike },
+  { key: 'putIv', label: 'Put IV', value: r => num(r.put?.implied_vol), filterable: false },
+  { key: 'putOi', label: 'Put OI', value: r => num(r.put?.open_interest), filterable: false },
+  { key: 'putBid', label: 'Put Bid', value: r => num(r.put?.bid), filterable: false },
+  { key: 'putAsk', label: 'Put Ask', value: r => num(r.put?.ask), filterable: false },
+]
+const listColumns: TableColumn<OptionChainRow>[] = [
+  {
+    key: 'contract',
+    label: 'Contract',
+    value: r => num(r.strike),
+    text: r => `${r.right} ${r.strike} ${r.expiry_date} ${r.symbol}`,
+  },
+  // Header-less column so `strike:` filters work in list mode too.
+  { key: 'strike', label: 'Strike', value: r => num(r.strike), text: r => String(r.strike), filterable: false, sortable: false },
+  { key: 'bid', label: 'Bid', value: r => num(r.bid), filterable: false },
+  { key: 'ask', label: 'Ask', value: r => num(r.ask), filterable: false },
+  { key: 'mark', label: 'Mark', value: r => num(r.mark), filterable: false },
+  { key: 'last', label: 'Last', value: r => num(r.last), filterable: false },
+  { key: 'volume', label: 'Vol', value: r => num(r.volume), filterable: false },
+  { key: 'oi', label: 'OI', value: r => num(r.open_interest), filterable: false },
+  { key: 'iv', label: 'IV', value: r => num(r.implied_vol), filterable: false },
+  { key: 'delta', label: 'Delta', value: r => num(r.delta), filterable: false },
+  { key: 'gamma', label: 'Gamma', value: r => num(r.gamma), filterable: false },
+  { key: 'theta', label: 'Theta', value: r => num(r.theta), filterable: false },
+  { key: 'vega', label: 'Vega', value: r => num(r.vega), filterable: false },
+  { key: 'rho', label: 'Rho', value: r => num(r.rho), filterable: false },
+]
+const straddleControls = useTableControls(straddleRows, straddleColumns)
+const listControls = useTableControls(rows, listColumns)
 const snapshotMeta = computed(() => response.value?.snapshot ?? null)
 const snapshotTime = computed(() =>
   snapshotMeta.value?.observed_at ? new Date(snapshotMeta.value.observed_at).toLocaleString() : ''

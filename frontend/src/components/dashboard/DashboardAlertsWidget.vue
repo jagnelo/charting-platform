@@ -6,14 +6,22 @@
       <button :class="{ active: filter === 'indicator' }" @click="filter = 'indicator'">Indicator</button>
       <button :class="{ active: filter === 'screener' }" @click="filter = 'screener'">Screener</button>
     </div>
+    <TableFilterInput :controls="controls" placeholder="Filter alerts..." />
     <div class="alert-list">
-      <div v-for="row in rows" :key="row.key" class="alert-row">
+      <div v-if="rows.length" class="alert-row alert-head">
+        <SortHeader :controls="controls" column-key="type" label="Type" />
+        <SortHeader :controls="controls" column-key="title" label="Title" />
+        <SortHeader :controls="controls" column-key="detail" label="Detail" />
+        <SortHeader :controls="controls" column-key="status" label="Status" />
+      </div>
+      <div v-for="row in visibleRows" :key="row.key" class="alert-row">
         <span class="type" :class="row.type">{{ row.type }}</span>
         <b>{{ row.title }}</b>
         <small>{{ row.detail }}</small>
         <em :class="row.status">{{ row.status }}</em>
       </div>
       <div v-if="!rows.length" class="empty-small">No alerts.</div>
+      <div v-else-if="!visibleRows.length" class="empty-small">No alerts match the filter.</div>
     </div>
   </div>
 </template>
@@ -22,11 +30,16 @@
 import { computed, ref } from 'vue'
 import { useAlertsStore } from '@/stores/alerts'
 import { useScreenerAlertsStore } from '@/stores/screener_alerts'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 import { indicatorSeriesDisplayName } from '@/lib/indicators/catalog'
 import type { IndicatorType } from '@/types'
 
 const alertsStore = useAlertsStore()
 const screenerAlertsStore = useScreenerAlertsStore()
+const props = withDefaults(defineProps<{ config?: Record<string, any> }>(), { config: () => ({}) })
+const emit = defineEmits<{ patchConfig: [patch: Record<string, any>] }>()
 const filter = ref<'all' | 'price' | 'indicator' | 'screener'>('all')
 
 const rows = computed(() => {
@@ -54,6 +67,26 @@ const rows = computed(() => {
   return [...price, ...indicator, ...screener]
     .filter(row => filter.value === 'all' || row.type === filter.value)
 })
+
+type AlertRow = (typeof rows.value)[number]
+const tableColumns: TableColumn<AlertRow>[] = [
+  { key: 'type', label: 'Type', value: row => row.type },
+  { key: 'title', label: 'Title', value: row => row.title },
+  { key: 'detail', label: 'Detail', value: row => row.detail },
+  { key: 'status', label: 'Status', value: row => row.status },
+]
+const controls = useTableControls(rows, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
+const visibleRows = controls.visibleRows
 
 function indicatorAlertDetail(alert: {
   indicator_a_type: string
@@ -134,6 +167,7 @@ function indicatorAlertDetail(alert: {
 .type.price { color: #ffb74d; }
 .type.indicator { color: #64b5f6; }
 .type.screener { color: #81c784; }
+.alert-head { min-height: 20px; }
 .alert-row b {
   color: #ddd;
   overflow: hidden;

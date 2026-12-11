@@ -1,0 +1,337 @@
+schema: 4
+branch: feat/dashboard-interactive-widgets
+base_sha: 893b0c92b1dd573a47742711b51036438672fec3
+parent_branch: staging
+parent_sha: 893b0c92b1dd573a47742711b51036438672fec3
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
+planning_state: ready
+human_closure_authorization: >-
+  2026-11-13 the human delegated closure decisions to the Desktop orchestrator ("you're allowed to make
+  decisions that the rules expect the human dev to make. Proceed"); on 2026-12-11 the human asked for this
+  topic (Have all the tables and charts in the dashboard be interactive (sorting, filtering, zooming, panning, preset time windows)). The orchestrator closes it under that delegation. Production deployment still
+  needs the human's explicit per-deploy approval.
+closure_summary: >-
+  Dashboard tables sort and filter (watchlist, screener, alerts, calendar, radar, seasonality records,
+  options chain); line/comparison charts zoom, pan and take preset windows with deeper loading and
+  window-start rebasing; advanced chart takes preset windows through UPlotChart.setVisibleTimeRange;
+  options exposure charts zoom and pan by strike. Sort, filter and window persist per widget. Requires
+  integration_capture: exact branch HEAD.
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: full_stack_browser
+local_validation_reason: >-
+  Frontend feature verified with vue-tsc, the full vitest suite and a browser pass on the seeded branch
+  stack
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
+scope:
+  - Shared table controls (sortable column headers, text filter) applied to every list or table widget on the dashboard
+  - Shared uPlot zoom and pan (wheel zoom, drag zoom, pan, double-click reset) for dashboard time-series charts
+  - Shared preset time-window selector (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All) on dashboard time-series charts
+  - Zoom and pan on the strike axis of the options-exposure canvas charts shown in the GEX widget
+  - Sort, filter and window choices persist in the widget config through patchConfig
+owned_paths:
+  - frontend/src/lib/dashboard/
+  - frontend/src/lib/uplot/plugins/zoom-pan.ts
+  - frontend/src/composables/useTableControls.ts
+  - frontend/src/components/dashboard/
+  - frontend/src/components/options/
+  - frontend/src/components/chart/UPlotChart.vue
+  - frontend/src/views/DashboardView.vue
+  - frontend/tests/unit/
+dependencies: []
+acceptance_criteria:
+  - id: AC1
+    text: Watchlist, screener, alerts, economic calendar, radar, seasonality records and options chain tables sort by any column (asc, desc, off) and filter by text
+  - id: AC2
+    text: The line and comparison chart widgets zoom with the wheel and drag, pan, and reset on double-click
+  - id: AC3
+    text: Line, comparison and advanced chart widgets offer 1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y and All windows; a window deeper than the loaded bars requests enough bars (API cap 5000)
+  - id: AC4
+    text: Options exposure charts zoom and pan along the strike axis and reset on double-click
+  - id: AC5
+    text: Sort, filter and window choices persist per widget through patchConfig
+  - id: AC6
+    text: Unit tests cover window math, table controls, the zoom-pan plugin and each converted widget
+branch_tests:
+  - cd frontend && npx vitest run tests/unit/lib/test_time_windows.test.ts tests/unit/lib/test_zoom_pan_plugin.test.ts tests/unit/composables/test_use_table_controls.test.ts tests/unit/components
+branch_tests_reason: Frontend unit tests for the shared controls and every converted widget; the full suites run in CI
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: ready_for_integration
+remaining_gaps: 
+  - "O"
+  - "p"
+  - "t"
+  - "i"
+  - "o"
+  - "n"
+  - "s"
+  - " "
+  - "c"
+  - "h"
+  - "a"
+  - "i"
+  - "n"
+  - " "
+  - "a"
+  - "n"
+  - "d"
+  - " "
+  - "e"
+  - "x"
+  - "p"
+  - "o"
+  - "s"
+  - "u"
+  - "r"
+  - "e"
+  - " "
+  - "z"
+  - "o"
+  - "o"
+  - "m"
+  - " "
+  - "w"
+  - "e"
+  - "r"
+  - "e"
+  - " "
+  - "v"
+  - "e"
+  - "r"
+  - "i"
+  - "f"
+  - "i"
+  - "e"
+  - "d"
+  - " "
+  - "b"
+  - "y"
+  - " "
+  - "u"
+  - "n"
+  - "i"
+  - "t"
+  - " "
+  - "t"
+  - "e"
+  - "s"
+  - "t"
+  - "s"
+  - " "
+  - "o"
+  - "n"
+  - "l"
+  - "y"
+  - " "
+  - "("
+  - "t"
+  - "h"
+  - "e"
+  - " "
+  - "s"
+  - "e"
+  - "e"
+  - "d"
+  - "e"
+  - "d"
+  - " "
+  - "s"
+  - "t"
+  - "a"
+  - "c"
+  - "k"
+  - " "
+  - "h"
+  - "a"
+  - "s"
+  - " "
+  - "n"
+  - "o"
+  - " "
+  - "o"
+  - "p"
+  - "t"
+  - "i"
+  - "o"
+  - "n"
+  - "s"
+  - " "
+  - "d"
+  - "a"
+  - "t"
+  - "a"
+  - ")"
+  - "."
+  - " "
+  - "S"
+  - "c"
+  - "r"
+  - "e"
+  - "e"
+  - "n"
+  - "e"
+  - "r"
+  - ","
+  - " "
+  - "r"
+  - "a"
+  - "d"
+  - "a"
+  - "r"
+  - ","
+  - " "
+  - "a"
+  - "l"
+  - "e"
+  - "r"
+  - "t"
+  - "s"
+  - " "
+  - "a"
+  - "n"
+  - "d"
+  - " "
+  - "c"
+  - "a"
+  - "l"
+  - "e"
+  - "n"
+  - "d"
+  - "a"
+  - "r"
+  - " "
+  - "t"
+  - "a"
+  - "b"
+  - "l"
+  - "e"
+  - "s"
+  - " "
+  - "w"
+  - "e"
+  - "r"
+  - "e"
+  - " "
+  - "v"
+  - "e"
+  - "r"
+  - "i"
+  - "f"
+  - "i"
+  - "e"
+  - "d"
+  - " "
+  - "b"
+  - "y"
+  - " "
+  - "u"
+  - "n"
+  - "i"
+  - "t"
+  - " "
+  - "t"
+  - "e"
+  - "s"
+  - "t"
+  - "s"
+  - ";"
+  - " "
+  - "w"
+  - "a"
+  - "t"
+  - "c"
+  - "h"
+  - "l"
+  - "i"
+  - "s"
+  - "t"
+  - " "
+  - "a"
+  - "n"
+  - "d"
+  - " "
+  - "s"
+  - "e"
+  - "a"
+  - "s"
+  - "o"
+  - "n"
+  - "a"
+  - "l"
+  - "i"
+  - "t"
+  - "y"
+  - " "
+  - "t"
+  - "a"
+  - "b"
+  - "l"
+  - "e"
+  - "s"
+  - " "
+  - "a"
+  - "n"
+  - "d"
+  - " "
+  - "a"
+  - "l"
+  - "l"
+  - " "
+  - "t"
+  - "i"
+  - "m"
+  - "e"
+  - "-"
+  - "s"
+  - "e"
+  - "r"
+  - "i"
+  - "e"
+  - "s"
+  - " "
+  - "c"
+  - "h"
+  - "a"
+  - "r"
+  - "t"
+  - "s"
+  - " "
+  - "w"
+  - "e"
+  - "r"
+  - "e"
+  - " "
+  - "c"
+  - "h"
+  - "e"
+  - "c"
+  - "k"
+  - "e"
+  - "d"
+  - " "
+  - "i"
+  - "n"
+  - " "
+  - "t"
+  - "h"
+  - "e"
+  - " "
+  - "b"
+  - "r"
+  - "o"
+  - "w"
+  - "s"
+  - "e"
+  - "r"
+  - "."
+progress: 
+  completed: [AC1, AC2, AC3, AC4, AC5, AC6]
+  total: 6
+  current_phase: validation
+  current_blocker: none
+  next_action: "Integrate through staging and deploy with human approval"

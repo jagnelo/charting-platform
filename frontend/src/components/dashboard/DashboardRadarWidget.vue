@@ -13,9 +13,18 @@
     <div v-else-if="error" class="widget-state error">{{ error }}</div>
     <div v-else-if="!rows.length" class="widget-state">No radar detections</div>
     <template v-else>
+      <TableFilterInput :controls="controls" placeholder="Filter detections..." />
+      <div class="radar-widget-sort">
+        <SortHeader :controls="controls" column-key="symbol" label="Symbol" />
+        <SortHeader :controls="controls" column-key="score" label="Score" />
+        <SortHeader :controls="controls" column-key="setup" label="Setup" />
+        <SortHeader :controls="controls" column-key="state" label="State" />
+        <SortHeader :controls="controls" column-key="date" label="Date" />
+      </div>
+      <div v-if="!controls.visibleRows.value.length" class="widget-state">No detections match the filter</div>
       <div class="radar-widget-list">
         <button
-          v-for="row in rows"
+          v-for="row in controls.visibleRows.value"
           :key="row.id"
           type="button"
           class="radar-widget-row"
@@ -93,9 +102,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/lib/api'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 import type { RadarDetection } from '@/types'
 
 const props = defineProps<{ config: Record<string, any> }>()
+const emit = defineEmits<{ patchConfig: [patch: Record<string, any>] }>()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -150,6 +163,33 @@ function formatPrice(value?: number | null) {
 const selectedSummary = computed(() =>
   selectedRowId.value != null ? rows.value.find(row => row.id === selectedRowId.value) ?? null : null
 )
+
+const tableColumns: TableColumn<RadarDetection>[] = [
+  { key: 'symbol', label: 'Symbol', value: row => row.instrument_symbol },
+  { key: 'score', label: 'Score', value: row => row.score, text: row => row.score.toFixed(2) },
+  { key: 'setup', label: 'Setup', value: row => row.setup_type, text: row => formatSetup(row.setup_type) },
+  { key: 'state', label: 'State', value: row => row.state, text: row => formatState(row.state) },
+  {
+    key: 'date',
+    label: 'Date',
+    value: row => {
+      const raw = row.signal_at || row.observed_at
+      return raw ? new Date(raw) : null
+    },
+    text: row => formatDate(row.signal_at || row.observed_at),
+  },
+]
+const controls = useTableControls(rows, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
 
 async function refresh() {
   const seq = ++refreshSeq
@@ -241,7 +281,12 @@ function openInChart(row: RadarDetection) {
   router.push(`/chart/${encodeURIComponent(row.instrument_symbol)}`)
 }
 
-watch(() => props.config, refresh, { deep: true })
+// Table sort/filter state lives in the same config; it must not refetch.
+const dataConfig = computed(() => {
+  const { tableSort: _sort, tableFilter: _filter, ...rest } = props.config
+  return JSON.stringify(rest)
+})
+watch(dataConfig, () => { void refresh() })
 onMounted(() => {
   mounted = true
   void refresh()
@@ -292,6 +337,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.radar-widget-sort {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 2px 4px;
+}
 .radar-widget-list {
   display: flex;
   flex-direction: column;
