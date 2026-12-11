@@ -5,7 +5,7 @@ parent_branch: staging
 parent_sha: 893b0c92b1dd573a47742711b51036438672fec3
 dependency_authorization: "not applicable: independent staging-based topic"
 human_intent_authorization: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
-planning_state: draft
+planning_state: complete
 human_closure_authorization: pending
 closure_summary: pending
 validation_tier: full_integration
@@ -15,12 +15,38 @@ local_validation_reason: pending agent assessment from changed paths and runtime
 goal_budget_policy: unbounded_unless_human_authorized
 human_goal_budget_authorization: none
 goal: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
-scope: []
-owned_paths: []
+scope:
+  - Shared table controls (sortable column headers, text filter) applied to every list or table widget on the dashboard
+  - Shared uPlot zoom and pan (wheel zoom, drag zoom, pan, double-click reset) for dashboard time-series charts
+  - Shared preset time-window selector (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All) on dashboard time-series charts
+  - Zoom and pan on the strike axis of the options-exposure canvas charts shown in the GEX widget
+  - Sort, filter and window choices persist in the widget config through patchConfig
+owned_paths:
+  - frontend/src/lib/dashboard/
+  - frontend/src/lib/uplot/plugins/zoom-pan.ts
+  - frontend/src/composables/useTableControls.ts
+  - frontend/src/components/dashboard/
+  - frontend/src/components/options/
+  - frontend/src/components/chart/UPlotChart.vue
+  - frontend/src/views/DashboardView.vue
+  - frontend/tests/unit/
 dependencies: []
-acceptance_criteria: []
-branch_tests: []
-branch_tests_reason: pending agent assessment
+acceptance_criteria:
+  - id: AC1
+    text: Watchlist, screener, alerts, economic calendar, radar, seasonality records and options chain tables sort by any column (asc, desc, off) and filter by text
+  - id: AC2
+    text: The line and comparison chart widgets zoom with the wheel and drag, pan, and reset on double-click
+  - id: AC3
+    text: Line, comparison and advanced chart widgets offer 1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y and All windows; a window deeper than the loaded bars requests enough bars (API cap 5000)
+  - id: AC4
+    text: Options exposure charts zoom and pan along the strike axis and reset on double-click
+  - id: AC5
+    text: Sort, filter and window choices persist per widget through patchConfig
+  - id: AC6
+    text: Unit tests cover window math, table controls, the zoom-pan plugin and each converted widget
+branch_tests:
+  - cd frontend && npx vitest run tests/unit/lib/test_time_windows.test.ts tests/unit/lib/test_zoom_pan_plugin.test.ts tests/unit/composables/test_use_table_controls.test.ts tests/unit/components
+branch_tests_reason: Frontend unit tests for the shared controls and every converted widget; the full suites run in CI
 live_test_impact: none
 migration_impact: none
 deployment_impact: none
