@@ -10,7 +10,7 @@
       <TimeWindowBar :model-value="selectedWindow" @update:model-value="onSelectWindow" />
       <div ref="chartRef" class="uplot-host" />
       <div v-if="statusEntries.length" class="series-status" role="status">
-        <div v-for="item in statusEntries" :key="item.symbol">{{ item.symbol }}: {{ item.message }}</div>
+        <div v-for="item in statusEntries" :key="item.symbol" :title="`${item.symbol}: ${item.message}`">{{ item.symbol }}: {{ item.message }}</div>
       </div>
       <div v-if="tooltip" class="chart-tooltip">
         <span>{{ tooltip.date }}</span>
@@ -134,9 +134,16 @@ const targets = computed(() => {
 })
 const displayTarget = computed(() => targets.value.map(t => t.label || t.symbol).join(', '))
 
-const statusEntries = computed(() => Object.entries(targetStatuses.value)
-  .filter(([, message]) => message)
-  .map(([symbol, message]) => ({ symbol, message })))
+// One line per distinct message ("SPY, QQQ: ..."), so several series waiting on
+// the same reason do not crowd the chart out of a small widget.
+const statusEntries = computed(() => {
+  const bySymbols = new Map<string, string[]>()
+  for (const [symbol, message] of Object.entries(targetStatuses.value)) {
+    if (!message) continue
+    bySymbols.set(message, [...(bySymbols.get(message) ?? []), symbol])
+  }
+  return [...bySymbols].map(([message, symbols]) => ({ symbol: symbols.join(', '), message }))
+})
 
 function timeframeSeconds() {
   return HISTORY_TIMEFRAME_SECONDS[timeframe.value] ?? 86400
@@ -481,6 +488,16 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.series-status {
+  flex: none;
+  max-height: 34px;
+  overflow-y: auto;
+  padding: 1px 4px;
+  font-size: 10px;
+  line-height: 15px;
+  color: #9aa0a6;
+}
+.series-status > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .line-chart-widget {
   display: flex;
   flex-direction: column;

@@ -70,3 +70,29 @@ describe('zoomPanPlugin', () => {
     ;(plugin.hooks.destroy as any)[0](u)
   })
 })
+
+describe('zoomPanPlugin clicks', () => {
+  it('does not report clicks without movement as a drag zoom, so double-click reset stays a reset', async () => {
+    const onUserRange = vi.fn()
+    const plugin = zoomPanPlugin({ onUserRange })
+    const u = fakePlot()
+    ;(plugin.hooks.ready as any)[0](u)
+    u.scales.x = { min: 20, max: 60 }
+    for (let click = 0; click < 2; click += 1) {
+      u.over.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 40, bubbles: true }))
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 40 }))
+    }
+    u.over.dispatchEvent(new MouseEvent('dblclick'))
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    expect(onUserRange).toHaveBeenCalledTimes(1)
+    expect(onUserRange).toHaveBeenLastCalledWith(null)
+
+    // A real drag (pointer moved) that changed the scale is still reported.
+    u.over.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 10, bubbles: true }))
+    u.scales.x = { min: 10, max: 30 }
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 30 }))
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    expect(onUserRange).toHaveBeenLastCalledWith({ min: 10, max: 30 })
+    ;(plugin.hooks.destroy as any)[0](u)
+  })
+})

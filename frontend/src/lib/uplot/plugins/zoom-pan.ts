@@ -96,7 +96,7 @@ export function zoomPanPlugin(options: ZoomPanOptions = {}): uPlot.Plugin {
         (u: uPlot) => {
           const over = u.over
           let pan: { startX: number; range: XRange } | null = null
-          let dragStart: XRange | null = null
+          let dragStart: { range: XRange; x: number } | null = null
 
           const onWheel = (event: WheelEvent) => {
             const range = currentRange(u)
@@ -134,14 +134,16 @@ export function zoomPanPlugin(options: ZoomPanOptions = {}): uPlot.Plugin {
               window.addEventListener('mouseup', endPan)
               return
             }
-            if (event.button === 0) dragStart = range
+            if (event.button === 0) dragStart = { range, x: event.clientX }
           }
 
           // A plain drag zooms through uPlot; report it once the scale settled.
-          const onMouseUp = () => {
-            const before = dragStart
+          const onMouseUp = (event: MouseEvent) => {
+            const start = dragStart
             dragStart = null
-            if (!before) return
+            // A click (or each click of a double-click reset) is not a drag zoom.
+            if (!start || Math.abs(event.clientX - start.x) < 3) return
+            const before = start.range
             requestAnimationFrame(() => {
               const after = currentRange(u)
               if (after && (after.min !== before.min || after.max !== before.max)) {

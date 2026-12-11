@@ -3908,11 +3908,23 @@ function setVisibleTimeRange(minTs: number, maxTs: number): boolean {
   while (last > first && ts[last] > maxTs) last -= 1
   const span = Math.max(1, last - first + 1)
   const atLatest = last === ts.length - 1
-  const margin = atLatest ? latestRightMargin(span) : 0
+  // The live-edge margin (at least 36 bars) would dwarf a short preset window;
+  // keep a little room proportional to the window instead.
+  const margin = atLatest ? Math.min(latestRightMargin(span), Math.max(1, span * 0.1)) : 0
   const min = Math.max(-0.5, first - 0.5)
+  // Like the chart's own zoom/pan (setXRange): only the x scale changes. A
+  // setData here would re-autoscale x and discard the requested range.
   uplot.setScale('x', { min, max: last + 0.5 + margin })
-  if (autoY.value) uplot.setData(uplot.data as uPlot.AlignedData)
   isAtLatest.value = atLatest
+  // uPlot ranges y in the same batch, before the new x range is committed, so
+  // an auto y range would still fit the previous window. Re-range it once the
+  // x scale has settled.
+  const chart = uplot
+  requestAnimationFrame(() => {
+    if (uplot !== chart || !autoY.value) return
+    const [yMin, yMax] = yRangeFn(chart)
+    chart.setScale('y', { min: yMin, max: yMax })
+  })
   renderVisualOverlays()
   return true
 }
