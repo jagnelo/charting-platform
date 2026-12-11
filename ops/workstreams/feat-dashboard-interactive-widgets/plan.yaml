@@ -1,0 +1,34 @@
+schema: 4
+branch: feat/dashboard-interactive-widgets
+base_sha: 893b0c92b1dd573a47742711b51036438672fec3
+parent_branch: staging
+parent_sha: 893b0c92b1dd573a47742711b51036438672fec3
+dependency_authorization: "not applicable: independent staging-based topic"
+human_intent_authorization: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
+planning_state: draft
+human_closure_authorization: pending
+closure_summary: pending
+validation_tier: full_integration
+human_validation_authorization: agent_default_full_integration
+local_validation_profile: pending_agent_assessment
+local_validation_reason: pending agent assessment from changed paths and runtime impact
+goal_budget_policy: unbounded_unless_human_authorized
+human_goal_budget_authorization: none
+goal: "Make all dashboard tables and charts interactive: sortable and filterable tables; zoomable and pannable charts with preset time windows (1D, WTD, 1W, MTD, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, All)"
+scope: []
+owned_paths: []
+dependencies: []
+acceptance_criteria: []
+branch_tests: []
+branch_tests_reason: pending agent assessment
+live_test_impact: none
+migration_impact: none
+deployment_impact: none
+status: authorized
+remaining_gaps: []
+progress:
+  completed: []
+  total: 0
+  current_phase: plan
+  current_blocker: none
+  next_action: complete the branch-owned plan before creating a goal
