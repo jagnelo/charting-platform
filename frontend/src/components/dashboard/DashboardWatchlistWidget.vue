@@ -35,9 +35,18 @@
       />
     </div>
 
+    <TableFilterInput v-if="watchlist" :controls="controls" placeholder="Filter symbols..." class="table-filter-slot" />
     <div v-if="watchlist" class="watchlist-items">
+      <div v-if="activeItems.length" class="watchlist-head">
+        <span class="head-main">
+          <SortHeader :controls="controls" column-key="symbol" label="Symbol" />
+          <SortHeader :controls="controls" column-key="name" label="Name" />
+        </span>
+        <SortHeader :controls="controls" column-key="price" label="Last" class="num-head" />
+        <SortHeader :controls="controls" column-key="change" label="Chg%" class="num-head" />
+      </div>
       <div
-        v-for="item in activeItems"
+        v-for="item in visibleItems"
         :key="item.id"
         class="watchlist-row"
         @click="focusedSymbol = item.symbol ?? null"
@@ -46,6 +55,8 @@
           <b>{{ item.symbol }}</b>
           <span>{{ item.name }}</span>
         </div>
+        <span class="row-num">{{ formatPrice(item.symbol) }}</span>
+        <span class="row-num" :class="changeClass(item.symbol)">{{ formatChange(item.symbol) }}</span>
         <Sparkline v-if="config.showSparklines !== false && item.symbol" :symbol="item.symbol" />
         <button
           v-if="!watchlist.is_locked && !watchlist.is_managed"
@@ -59,6 +70,7 @@
         </router-link>
       </div>
       <div v-if="!activeItems.length" class="empty-small">No instruments in this watchlist.</div>
+      <div v-else-if="!visibleItems.length" class="empty-small">No instruments match the filter.</div>
     </div>
     <div v-else class="empty-small">Create or select a watchlist.</div>
 
@@ -73,6 +85,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DashboardInstrumentSearch from '@/components/dashboard/DashboardInstrumentSearch.vue'
 import Sparkline from '@/components/common/Sparkline.vue'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 import { useWatchlistStore } from '@/stores/watchlist'
 
 const props = defineProps<{ config: Record<string, any> }>()
@@ -91,6 +106,48 @@ const activeItems = computed(() =>
     .filter(item => !item.left_screener_at)
     .sort((a, b) => a.position - b.position)
 )
+
+type ActiveItem = (typeof activeItems.value)[number]
+
+function quoteOf(symbol?: string | null) {
+  return symbol ? store.priceMap?.[symbol] : undefined
+}
+
+const tableColumns: TableColumn<ActiveItem>[] = [
+  { key: 'symbol', label: 'Symbol', value: item => item.symbol },
+  { key: 'name', label: 'Name', value: item => item.name },
+  { key: 'price', label: 'Last', value: item => quoteOf(item.symbol)?.close, filterable: false },
+  { key: 'change', label: 'Chg%', value: item => quoteOf(item.symbol)?.pct, filterable: false },
+]
+
+const controls = useTableControls(activeItems, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
+// Unsorted keeps the manual watchlist order (activeItems is position-ordered).
+const visibleItems = controls.visibleRows
+
+function formatPrice(symbol?: string | null) {
+  const close = quoteOf(symbol)?.close
+  return typeof close === 'number' && Number.isFinite(close) ? close.toFixed(2) : '-'
+}
+
+function formatChange(symbol?: string | null) {
+  const pct = quoteOf(symbol)?.pct
+  return typeof pct === 'number' && Number.isFinite(pct) ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '-'
+}
+
+function changeClass(symbol?: string | null) {
+  const pct = quoteOf(symbol)?.pct
+  return typeof pct === 'number' ? (pct >= 0 ? 'pos' : 'neg') : ''
+}
 
 watch(watchlist, wl => {
   if (wl) store.fetchPrices(wl.items.map(item => item.symbol).filter(Boolean) as string[])
@@ -209,13 +266,26 @@ onBeforeUnmount(() => {
 .watchlist-row {
   min-height: 34px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) 52px 52px auto auto auto;
   align-items: center;
   gap: 7px;
   border-bottom: 1px solid #181818;
   padding: 5px 0;
   cursor: default;
 }
+.table-filter-slot { flex-shrink: 0; }
+.watchlist-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 52px;
+  gap: 7px;
+  padding: 2px 0;
+  border-bottom: 1px solid #181818;
+}
+.head-main { display: flex; gap: 10px; min-width: 0; }
+.num-head { justify-self: end; }
+.row-num { color: #bbb; font-size: 10px; text-align: right; min-width: 44px; }
+.row-num.pos { color: #26a69a; }
+.row-num.neg { color: #ef5350; }
 .row-main {
   min-width: 0;
   display: flex;

@@ -322,6 +322,8 @@ const emit = defineEmits<{
   'custom-date-sort-toggle': []
   'custom-date-sort-cancel': []
   'custom-date-sort-range': [range: CustomDateSortRange]
+  /** Fired after a user-driven zoom/pan (never for programmatic setVisibleTimeRange). */
+  'user-range-change': []
 }>()
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -2355,6 +2357,7 @@ function setupInteraction(u: uPlot) {
     // stale after a real wheel/trackpad pan. The clamped requested range is
     // the authoritative interaction state for this turn.
     isAtLatest.value = isChartRangeAtLatest(max, x[x.length - 1], span)
+    emit('user-range-change')
     // Note: drawings are re-rendered via the draw hook after uPlot commits the canvas.
     // An explicit renderVisualOverlays() here would draw at the new scale while the chart
     // canvas is still at the old scale (uPlot batches canvas updates), causing drawings to float.
@@ -3890,7 +3893,31 @@ watch(() => props.linkedTimestamp, (timestamp) => {
   applyLinkedTimestamp(timestamp)
 })
 
-defineExpose({ jumpToTs })
+/**
+ * Show the loaded bars between two unix-second timestamps. Programmatic and
+ * additive: it reuses the setInitialView/goToLatest scale path (index x-scale,
+ * y autoscale via setData) and never emits `user-range-change`.
+ */
+function setVisibleTimeRange(minTs: number, maxTs: number): boolean {
+  if (!uplot) return false
+  const ts = barTimestamps.value
+  if (!ts.length || !(maxTs >= minTs)) return false
+  let first = ts.findIndex(t => t >= minTs)
+  if (first === -1) first = ts.length - 1
+  let last = ts.length - 1
+  while (last > first && ts[last] > maxTs) last -= 1
+  const span = Math.max(1, last - first + 1)
+  const atLatest = last === ts.length - 1
+  const margin = atLatest ? latestRightMargin(span) : 0
+  const min = Math.max(-0.5, first - 0.5)
+  uplot.setScale('x', { min, max: last + 0.5 + margin })
+  if (autoY.value) uplot.setData(uplot.data as uPlot.AlignedData)
+  isAtLatest.value = atLatest
+  renderVisualOverlays()
+  return true
+}
+
+defineExpose({ jumpToTs, setVisibleTimeRange })
 </script>
 
 <style scoped>

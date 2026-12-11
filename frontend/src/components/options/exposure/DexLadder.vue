@@ -1,5 +1,6 @@
 <template>
-  <div class="dex-ladder" ref="containerRef">
+  <div class="dex-ladder" ref="containerRef" v-bind="zoom.attrs.value">
+    <button v-if="zoom.isZoomed.value" type="button" class="zoom-reset" @click="zoom.reset()">Reset zoom</button>
     <div class="chart-title">DEX Ladder</div>
     <canvas ref="canvasRef" />
   </div>
@@ -9,6 +10,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { buildExpirationPalette } from '@/lib/expirationPalette'
 import type { ExposureLadderRow } from '@/types'
+import { useStrikeZoom } from './useStrikeZoom'
 
 const props = defineProps<{
   ladder: ExposureLadderRow[]
@@ -20,6 +22,27 @@ const props = defineProps<{
 const containerRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let ro: ResizeObserver | null = null
+
+const zoom = useStrikeZoom({
+  strikes: () => props.ladder.map(r => r.strike),
+  axis: 'y',
+  reversed: () => props.ladder.length > 1 && props.ladder[0].strike > props.ladder[props.ladder.length - 1].strike,
+  plot: () => ({ start: 20, size: Math.max(1, visibleRows().length * rowH()) }),
+  canvasRef,
+  label: 'DEX ladder',
+})
+
+const ROW_H = 18
+const PLOT_H = () => props.ladder.length * ROW_H
+function visibleRows(): ExposureLadderRow[] {
+  const [lo, hi] = zoom.visible.value
+  return zoom.isZoomed.value ? props.ladder.filter(r => r.strike >= lo && r.strike <= hi) : props.ladder
+}
+/** Row height: stretches when zoomed so the chart keeps its full height. */
+function rowH(): number {
+  const n = visibleRows().length
+  return n ? PLOT_H() / n : ROW_H
+}
 
 const palette = computed(() => buildExpirationPalette(props.allExpirations))
 
@@ -45,10 +68,10 @@ function draw() {
   const PAD_R = 12
   const PAD_T = 20
   const PAD_B = 10
-  const barH = 14
-  const rowH = 18
+  const rowH_ = rowH()
+  const barH = Math.min(14, rowH_ - 4)
 
-  const rows = props.ladder
+  const rows = visibleRows()
   if (!rows.length) {
     ctx.fillStyle = '#555'
     ctx.font = '12px monospace'
@@ -84,11 +107,11 @@ function draw() {
   ctx.lineTo(midX, H - PAD_B)
   ctx.stroke()
 
-  if (props.spot != null) {
+  if (props.spot != null && (!zoom.isZoomed.value || (props.spot >= zoom.visible.value[0] && props.spot <= zoom.visible.value[1]))) {
     const spotIdx = rows.reduce((best, row, i) => (
       Math.abs(row.strike - props.spot!) < Math.abs(rows[best].strike - props.spot!) ? i : best
     ), 0)
-    const sy = PAD_T + spotIdx * rowH + rowH / 2
+    const sy = PAD_T + spotIdx * rowH_ + rowH_ / 2
     ctx.strokeStyle = '#64b5f6'
     ctx.lineWidth = 1
     ctx.setLineDash([4, 3])
@@ -101,12 +124,12 @@ function draw() {
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
-    const y = PAD_T + i * rowH
+    const y = PAD_T + i * rowH_
 
     ctx.fillStyle = '#888'
     ctx.font = '10px monospace'
     ctx.textAlign = 'right'
-    ctx.fillText(row.strike.toFixed(0), PAD_L - 4, y + rowH / 2 + 4)
+    ctx.fillText(row.strike.toFixed(0), PAD_L - 4, y + rowH_ / 2 + 4)
 
     const exps = Object.keys(row.by_expiry).filter(exp => !enabled.size || enabled.has(exp))
     exps.sort()
@@ -120,14 +143,14 @@ function draw() {
       const callW = (bd.call_dex / maxAbs) * (chartW / 2)
       if (callW > 0) {
         ctx.fillStyle = color
-        ctx.fillRect(midX + callOffset, y + (rowH - barH) / 2, callW, barH)
+        ctx.fillRect(midX + callOffset, y + (rowH_ - barH) / 2, callW, barH)
         callOffset += callW
       }
 
       const putW = (Math.abs(bd.put_dex) / maxAbs) * (chartW / 2)
       if (putW > 0) {
         ctx.fillStyle = color
-        ctx.fillRect(midX - putOffset - putW, y + (rowH - barH) / 2, putW, barH)
+        ctx.fillRect(midX - putOffset - putW, y + (rowH_ - barH) / 2, putW, barH)
         putOffset += putW
       }
     }
@@ -145,7 +168,7 @@ function draw() {
   ctx.fillText(`+${labelVal}`, W - PAD_R - 4, PAD_T - 4)
 }
 
-watch(() => [props.ladder, props.enabledExpirations, props.allExpirations, props.spot], draw, {
+watch(() => [props.ladder, props.enabledExpirations, props.allExpirations, props.spot, zoom.visible.value], draw, {
   deep: true,
   flush: 'post',
 })
@@ -161,6 +184,7 @@ onUnmounted(() => ro?.disconnect())
 
 <style scoped>
 .dex-ladder {
+  position: relative;
   width: 100%;
   overflow: hidden;
 }
@@ -173,6 +197,19 @@ onUnmounted(() => ro?.disconnect())
   letter-spacing: 0.04em;
 }
 
+.zoom-reset {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-size: 10px;
+  padding: 1px 6px;
+  color: #aaa;
+  background: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.zoom-reset:hover { color: #fff; }
 canvas {
   display: block;
 }

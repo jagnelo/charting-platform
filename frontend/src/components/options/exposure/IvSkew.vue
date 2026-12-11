@@ -1,5 +1,6 @@
 <template>
-  <div class="iv-skew" ref="containerRef">
+  <div class="iv-skew" ref="containerRef" v-bind="zoom.attrs.value">
+    <button v-if="zoom.isZoomed.value" type="button" class="zoom-reset" @click="zoom.reset()">Reset zoom</button>
     <div class="chart-title">IV Skew</div>
     <canvas ref="canvasRef" />
   </div>
@@ -8,6 +9,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ExposureLadderRow } from '@/types'
+import { useStrikeZoom } from './useStrikeZoom'
 
 const props = defineProps<{
   ladder: ExposureLadderRow[]
@@ -17,6 +19,14 @@ const props = defineProps<{
 const containerRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let ro: ResizeObserver | null = null
+
+const zoom = useStrikeZoom({
+  strikes: () => props.ladder.filter(r => r.call_iv != null || r.put_iv != null).map(r => r.strike),
+  axis: 'x',
+  plot: () => ({ start: 40, size: Math.max(1, (containerRef.value?.clientWidth ?? 0) - 40 - 12) }),
+  canvasRef,
+  label: 'IV skew',
+})
 
 function draw() {
   const canvas = canvasRef.value
@@ -35,8 +45,8 @@ function draw() {
   ctx.scale(dpr, dpr)
   ctx.clearRect(0, 0, W, H)
 
-  const rows = props.ladder.filter(r => r.call_iv != null || r.put_iv != null)
-  if (rows.length < 2) {
+  const allRows = props.ladder.filter(r => r.call_iv != null || r.put_iv != null)
+  if (allRows.length < 2) {
     ctx.fillStyle = '#555'
     ctx.font = '12px monospace'
     ctx.textAlign = 'center'
@@ -49,12 +59,17 @@ function draw() {
   const PAD_T = 16
   const PAD_B = 24
 
-  const strikes = rows.map(r => r.strike)
-  const minK = Math.min(...strikes)
-  const maxK = Math.max(...strikes)
+  const [minK, maxK] = zoom.visible.value
   const kRange = maxK - minK || 1
+  // Keep one neighbour on each side so lines run to the plot edges; clipped below.
+  const rows = allRows.filter(r => r.strike >= minK && r.strike <= maxK)
+  const inView = (r: ExposureLadderRow) => r.strike >= minK && r.strike <= maxK
+  const lineRows = (key: 'call_iv' | 'put_iv') => {
+    const all = allRows.filter(r => r[key] != null)
+    return all.filter((r, i) => inView(r) || (all[i - 1] && inView(all[i - 1])) || (all[i + 1] && inView(all[i + 1])))
+  }
 
-  const ivVals = rows.flatMap(r => [r.call_iv, r.put_iv].filter(v => v != null) as number[])
+  const ivVals = (rows.length ? rows : allRows).flatMap(r => [r.call_iv, r.put_iv].filter(v => v != null) as number[])
   const minIV = Math.min(...ivVals) * 0.95
   const maxIV = Math.max(...ivVals) * 1.05
   const ivRange = maxIV - minIV || 0.01
@@ -94,8 +109,13 @@ function draw() {
     ctx.setLineDash([])
   }
 
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(PAD_L, 0, chartW, H)
+  ctx.clip()
+
   // Call IV line
-  const callRows = rows.filter(r => r.call_iv != null)
+  const callRows = lineRows('call_iv')
   if (callRows.length >= 2) {
     ctx.strokeStyle = '#26a69a'
     ctx.lineWidth = dpr
@@ -109,7 +129,7 @@ function draw() {
   }
 
   // Put IV line
-  const putRows = rows.filter(r => r.put_iv != null)
+  const putRows = lineRows('put_iv')
   if (putRows.length >= 2) {
     ctx.strokeStyle = '#ef5350'
     ctx.lineWidth = dpr
@@ -121,6 +141,8 @@ function draw() {
     })
     ctx.stroke()
   }
+
+  ctx.restore()
 
   // Strike axis labels (sampled)
   ctx.fillStyle = '#555'
@@ -140,7 +162,7 @@ function draw() {
   ctx.fillText('Put IV', PAD_L + 50, PAD_T - 4)
 }
 
-watch(() => [props.ladder, props.spot], draw, { deep: true, flush: 'post' })
+watch(() => [props.ladder, props.spot, zoom.visible.value], draw, { deep: true, flush: 'post' })
 
 onMounted(() => {
   ro = new ResizeObserver(draw)
@@ -152,7 +174,8 @@ onUnmounted(() => ro?.disconnect())
 </script>
 
 <style scoped>
-.iv-skew { width: 100%; overflow: hidden; }
+.iv-skew {
+  position: relative; width: 100%; overflow: hidden; }
 .chart-title {
   font-size: 11px;
   color: #888;
@@ -160,5 +183,18 @@ onUnmounted(() => ro?.disconnect())
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+.zoom-reset {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-size: 10px;
+  padding: 1px 6px;
+  color: #aaa;
+  background: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.zoom-reset:hover { color: #fff; }
 canvas { display: block; }
 </style>

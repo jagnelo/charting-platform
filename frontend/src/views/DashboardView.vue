@@ -124,12 +124,14 @@
                 :type="widget.widget_type"
                 :config="widget.config"
                 :override-symbol="LINKABLE_TYPES.includes(widget.widget_type) ? effectiveSymbol(widget) : undefined"
+                @patch-config="patchConfig(widget, $event)"
               />
               <DashboardAdvancedChartWidget
                 v-else-if="widget.widget_type === 'advanced_chart'"
                 :widget-id="widget.id"
                 :config="widget.config"
                 :override-symbol="effectiveSymbol(widget)"
+                @patch-config="patchConfig(widget, $event)"
               />
               <DashboardInstrumentDetailsWidget
                 v-else-if="widget.widget_type === 'instrument_details'"
@@ -141,7 +143,11 @@
                 :config="widget.config"
                 @patch-config="patchConfig(widget, $event)"
               />
-              <DashboardAlertsWidget v-else-if="widget.widget_type === 'alerts'" />
+              <DashboardAlertsWidget
+                v-else-if="widget.widget_type === 'alerts'"
+                :config="widget.config"
+                @patch-config="patchConfig(widget, $event)"
+              />
               <DashboardScreenerWidget
                 v-else-if="widget.widget_type === 'screener'"
                 :config="widget.config"
@@ -150,11 +156,13 @@
               <DashboardRadarWidget
                 v-else-if="widget.widget_type === 'radar'"
                 :config="widget.config"
+                @patch-config="patchConfig(widget, $event)"
               />
               <DashboardEconomicCalendarWidget
                 v-else-if="widget.widget_type === 'economic_calendar'"
                 :config="widget.config"
                 :override-symbol="effectiveSymbol(widget)"
+                @patch-config="patchConfig(widget, $event)"
               />
               <DashboardOptionsChainWidget
                 v-else-if="widget.widget_type === 'options_chain'"
@@ -175,6 +183,7 @@
                 v-else-if="widget.widget_type === 'seasonality'"
                 :config="widget.config"
                 :override-symbol="effectiveSymbol(widget)"
+                @patch-config="patchConfig(widget, $event)"
               />
               <div v-else class="empty-small">Unsupported widget.</div>
             </div>

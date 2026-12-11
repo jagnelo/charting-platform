@@ -21,12 +21,15 @@ import { TIME_WINDOWS, type TimeWindowId, type TimeWindowPreset } from '@/lib/da
 
 withDefaults(
   defineProps<{
-    /** The active preset; ``null`` once the user zooms or pans to a custom range. */
-    modelValue: TimeWindowId | null
+    /**
+     * The active preset; ``null`` once the user zooms or pans to a custom
+     * range; ``undefined`` before any window was chosen (nothing highlighted).
+     */
+    modelValue?: TimeWindowId | null
     presets?: readonly TimeWindowPreset[]
     ariaLabel?: string
   }>(),
-  { presets: () => TIME_WINDOWS, ariaLabel: 'Time window' },
+  { modelValue: undefined, presets: () => TIME_WINDOWS, ariaLabel: 'Time window' },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: TimeWindowId] }>()

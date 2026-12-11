@@ -5,12 +5,20 @@
     <div v-else-if="error" class="widget-state error">{{ error }}</div>
     <div v-else-if="!events.length" class="widget-state">No calendar events found</div>
     <div v-else class="event-list">
-      <div v-for="event in events" :key="`${event.date}-${event.event_type}`" class="event-row">
+      <TableFilterInput :controls="controls" placeholder="Filter events..." />
+      <div class="event-row event-head">
+        <SortHeader :controls="controls" column-key="date" label="Date" />
+        <SortHeader :controls="controls" column-key="type" label="Type" />
+        <SortHeader :controls="controls" column-key="title" label="Title" />
+        <SortHeader :controls="controls" column-key="value" label="Value" />
+      </div>
+      <div v-for="event in controls.visibleRows.value" :key="`${event.date}-${event.event_type}`" class="event-row">
         <span class="event-date">{{ event.date }}</span>
         <span class="event-type">{{ labelFor(event.event_type) }}</span>
         <span class="event-title">{{ event.title }}</span>
         <span class="event-value">{{ valueFor(event) }}</span>
       </div>
+      <div v-if="!controls.visibleRows.value.length" class="widget-state">No events match the filter</div>
     </div>
   </div>
 </template>
@@ -18,6 +26,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '@/lib/api'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 
 interface CalendarEvent {
   date: string
@@ -31,6 +42,7 @@ interface CalendarEvent {
 }
 
 const props = defineProps<{ config: Record<string, any>; overrideSymbol?: string }>()
+const emit = defineEmits<{ patchConfig: [patch: Record<string, any>] }>()
 
 const symbol = computed(() =>
   (props.overrideSymbol?.trim() || String(props.config.symbol ?? 'SPY').trim()).toUpperCase()
@@ -40,6 +52,29 @@ const loading = ref(false)
 const error = ref('')
 let loadSeq = 0
 let mounted = false
+
+function eventNumber(event: CalendarEvent): number | null {
+  const n = event.actual ?? event.value
+  return n == null ? null : n
+}
+
+const tableColumns: TableColumn<CalendarEvent>[] = [
+  { key: 'date', label: 'Date', value: event => (event.date ? new Date(event.date) : null), text: event => event.date },
+  { key: 'type', label: 'Type', value: event => event.event_type, text: event => labelFor(event.event_type) },
+  { key: 'title', label: 'Title', value: event => event.title },
+  { key: 'value', label: 'Value', value: eventNumber, text: event => valueFor(event) },
+]
+const controls = useTableControls(events, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
 
 async function load() {
   const seq = ++loadSeq
@@ -108,6 +143,8 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #181818;
   font-size: 10px;
 }
+.event-head { min-height: 20px; position: sticky; top: 0; background: #0d0d0d; }
+.event-head > :last-child { justify-self: end; }
 .event-date { color: #aaa; }
 .event-type {
   color: #64b5f6;

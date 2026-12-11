@@ -1,5 +1,6 @@
 <template>
-  <div class="oi-dist" ref="containerRef">
+  <div class="oi-dist" ref="containerRef" v-bind="zoom.attrs.value">
+    <button v-if="zoom.isZoomed.value" type="button" class="zoom-reset" @click="zoom.reset()">Reset zoom</button>
     <div class="chart-title">Open Interest Distribution</div>
     <canvas ref="canvasRef" />
   </div>
@@ -9,6 +10,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { buildExpirationPalette } from '@/lib/expirationPalette'
 import type { ExposureLadderRow } from '@/types'
+import { useStrikeZoom } from './useStrikeZoom'
 
 const props = defineProps<{
   ladder: ExposureLadderRow[]
@@ -20,6 +22,27 @@ const props = defineProps<{
 const containerRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let ro: ResizeObserver | null = null
+
+const zoom = useStrikeZoom({
+  strikes: () => props.ladder.map(r => r.strike),
+  axis: 'y',
+  reversed: () => props.ladder.length > 1 && props.ladder[0].strike > props.ladder[props.ladder.length - 1].strike,
+  plot: () => ({ start: 20, size: Math.max(1, visibleRows().length * rowH()) }),
+  canvasRef,
+  label: 'Open interest distribution',
+})
+
+const ROW_H = 18
+const PLOT_H = () => props.ladder.length * ROW_H
+function visibleRows(): ExposureLadderRow[] {
+  const [lo, hi] = zoom.visible.value
+  return zoom.isZoomed.value ? props.ladder.filter(r => r.strike >= lo && r.strike <= hi) : props.ladder
+}
+/** Row height: stretches when zoomed so the chart keeps its full height. */
+function rowH(): number {
+  const n = visibleRows().length
+  return n ? PLOT_H() / n : ROW_H
+}
 
 const palette = computed(() => buildExpirationPalette(props.allExpirations))
 
@@ -44,10 +67,10 @@ function draw() {
   const PAD_R = 12
   const PAD_T = 20
   const PAD_B = 10
-  const barH = 6
-  const rowH = 18
+  const rowH_ = rowH()
+  const barH = Math.min(6, rowH_ - 4)
 
-  const rows = props.ladder
+  const rows = visibleRows()
   if (!rows.length) return
 
   const enabled = props.enabledExpirations
@@ -75,9 +98,9 @@ function draw() {
   ctx.stroke()
 
   // Spot indicator
-  if (props.spot != null) {
+  if (props.spot != null && (!zoom.isZoomed.value || (props.spot >= zoom.visible.value[0] && props.spot <= zoom.visible.value[1]))) {
     const idx = rows.reduce((b, r, i) => Math.abs(r.strike - props.spot!) < Math.abs(rows[b].strike - props.spot!) ? i : b, 0)
-    const sy = PAD_T + idx * rowH + rowH / 2
+    const sy = PAD_T + idx * rowH_ + rowH_ / 2
     ctx.strokeStyle = '#64b5f6'
     ctx.lineWidth = 1
     ctx.setLineDash([4, 3])
@@ -90,12 +113,12 @@ function draw() {
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
-    const y = PAD_T + i * rowH
+    const y = PAD_T + i * rowH_
 
     ctx.fillStyle = '#888'
     ctx.font = '10px monospace'
     ctx.textAlign = 'right'
-    ctx.fillText(row.strike.toFixed(0), PAD_L - 4, y + rowH / 2 + 4)
+    ctx.fillText(row.strike.toFixed(0), PAD_L - 4, y + rowH_ / 2 + 4)
 
     const exps = Object.keys(row.by_expiry).filter(e => !enabled.size || enabled.has(e))
     exps.sort()
@@ -111,7 +134,7 @@ function draw() {
       const cw = (bd.call_oi / maxOi) * (chartW / 2)
       if (cw > 0) {
         ctx.fillStyle = color
-        ctx.fillRect(midX + callOffset, y + (rowH / 2) - barH - 1, cw, barH)
+        ctx.fillRect(midX + callOffset, y + (rowH_ / 2) - barH - 1, cw, barH)
         callOffset += cw
       }
 
@@ -119,7 +142,7 @@ function draw() {
       const pw = (bd.put_oi / maxOi) * (chartW / 2)
       if (pw > 0) {
         ctx.fillStyle = color
-        ctx.fillRect(midX - putOffset - pw, y + (rowH / 2) + 1, pw, barH)
+        ctx.fillRect(midX - putOffset - pw, y + (rowH_ / 2) + 1, pw, barH)
         putOffset += pw
       }
     }
@@ -134,7 +157,7 @@ function draw() {
   ctx.fillText('▶ CALL OI', W - PAD_R - 2, PAD_T - 4)
 }
 
-watch(() => [props.ladder, props.enabledExpirations, props.allExpirations, props.spot], draw, {
+watch(() => [props.ladder, props.enabledExpirations, props.allExpirations, props.spot, zoom.visible.value], draw, {
   deep: true,
   flush: 'post',
 })
@@ -149,7 +172,8 @@ onUnmounted(() => ro?.disconnect())
 </script>
 
 <style scoped>
-.oi-dist { width: 100%; overflow: hidden; }
+.oi-dist {
+  position: relative; width: 100%; overflow: hidden; }
 .chart-title {
   font-size: 11px;
   color: #888;
@@ -157,5 +181,18 @@ onUnmounted(() => ro?.disconnect())
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+.zoom-reset {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-size: 10px;
+  padding: 1px 6px;
+  color: #aaa;
+  background: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.zoom-reset:hover { color: #fff; }
 canvas { display: block; }
 </style>

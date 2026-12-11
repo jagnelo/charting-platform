@@ -19,13 +19,21 @@
     <div v-if="loading" class="empty-small">Loading screener...</div>
     <div v-else-if="error" class="empty-small error">{{ error }}</div>
     <div v-else class="screener-list">
-      <div v-for="(id, index) in matchedIds" :key="id" class="screener-row">
-        <span>{{ index + 1 }}</span>
-        <b>{{ instrumentMap[id]?.symbol ?? id }}</b>
-        <small>{{ instrumentMap[id]?.name ?? 'Loading...' }}</small>
-        <em>{{ formatValue(latest?.result_data[String(id)]?.close) }}</em>
+      <TableFilterInput v-if="matchedIds.length" :controls="controls" placeholder="Filter results..." />
+      <div v-if="matchedIds.length" class="screener-row screener-head">
+        <SortHeader :controls="controls" column-key="rank" label="#" />
+        <SortHeader :controls="controls" column-key="symbol" label="Symbol" />
+        <SortHeader :controls="controls" column-key="name" label="Name" />
+        <SortHeader :controls="controls" column-key="close" label="Close" />
+      </div>
+      <div v-for="row in controls.visibleRows.value" :key="row.id" class="screener-row">
+        <span>{{ row.rank }}</span>
+        <b>{{ row.symbol }}</b>
+        <small>{{ row.name }}</small>
+        <em>{{ formatValue(row.close) }}</em>
       </div>
       <div v-if="!matchedIds.length" class="empty-small">No screener results yet.</div>
+      <div v-else-if="!controls.visibleRows.value.length" class="empty-small">No results match the filter.</div>
     </div>
   </div>
 </template>
@@ -33,6 +41,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '@/lib/api'
+import SortHeader from '@/components/dashboard/SortHeader.vue'
+import TableFilterInput from '@/components/dashboard/TableFilterInput.vue'
+import { useTableControls, type TableColumn } from '@/composables/useTableControls'
 
 interface ScreenerOut {
   id: number
@@ -68,6 +79,37 @@ let mounted = false
 
 const selectedId = computed(() => Number(props.config.screenerId) || screeners.value[0]?.id || null)
 const matchedIds = computed(() => latest.value?.matched_ids.slice(0, 80) ?? [])
+
+const tableRows = computed(() =>
+  matchedIds.value.map((id, index) => {
+    const close = Number(latest.value?.result_data[String(id)]?.close)
+    return {
+      id,
+      rank: index + 1,
+      symbol: String(instrumentMap.value[id]?.symbol ?? id),
+      name: instrumentMap.value[id]?.name ?? 'Loading...',
+      close: Number.isFinite(close) ? close : null,
+    }
+  }),
+)
+type ScreenerRow = (typeof tableRows.value)[number]
+const tableColumns: TableColumn<ScreenerRow>[] = [
+  { key: 'rank', label: 'Rank', value: row => row.rank, filterable: false },
+  { key: 'symbol', label: 'Symbol', value: row => row.symbol },
+  { key: 'name', label: 'Name', value: row => row.name },
+  { key: 'close', label: 'Close', value: row => row.close, text: row => (row.close == null ? '' : formatValue(row.close)) },
+]
+const controls = useTableControls(tableRows, tableColumns, {
+  initial: {
+    sortKey: props.config.tableSort?.key ?? null,
+    sortDir: props.config.tableSort?.dir,
+    query: typeof props.config.tableFilter === 'string' ? props.config.tableFilter : '',
+  },
+  persist: state => emit('patchConfig', {
+    tableSort: state.sortKey ? { key: state.sortKey, dir: state.sortDir } : null,
+    tableFilter: state.query,
+  }),
+})
 
 async function load() {
   const seq = ++loadSeq
@@ -217,6 +259,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #181818;
   font-size: 10px;
 }
+.screener-head { min-height: 20px; position: sticky; top: 0; background: #0d0d0d; }
 .screener-row span,
 .screener-row small { color: #777; }
 .screener-row b { color: #64b5f6; }
